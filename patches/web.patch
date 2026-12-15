@@ -1,0 +1,637 @@
+diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
+index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..4d65da4897d9b5152bf6ef484203e17468d4adf3 100644
+--- a/apps/web/src/components/ChatView.tsx
++++ b/apps/web/src/components/ChatView.tsx
+@@ -3483,6 +3483,7 @@ export default function ChatView(props: ChatViewProps) {
+   });
+   const { onSend, captureDetachedSend } = useComposerSend({
+     environmentId,
++    previousMessages: serverProjection?.messages ?? [],
+     workspaceMissing: missingWorkspace !== null,
+     routeThreadKey,
+     currentRouteThreadKeyRef,
+@@ -4417,6 +4418,14 @@ export default function ChatView(props: ChatViewProps) {
+                                 }
+                                 activeThreadModelSelection={activeThread?.modelSelection}
+                                 activeProjectId={activeProject?.id ?? null}
++                                projectRoot={activeProjectCwd}
++                                threadGroup={
++                                  isServerThread
++                                    ? activeThread.group
++                                    : serverConfig?.settings.threadGroupsEnabled
++                                      ? draftThread?.group
++                                      : null
++                                }
+                                 projectName={activeProject?.title}
+                                 compactThreadUnavailable={compactThreadUnavailable}
+                                 compactDisabled={compactDisabled}
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 2ed4e087211d91566967532d9c0a6144a43e8256..b1a5d74026f5e17fd2cd4404a03298a4aee8a617 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -273,6 +273,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+ import { onNavigationBlocked } from "../lib/navigationBlockers";
+ import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+ import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
++import { CapsuleSidebar } from "./sigma/workspace/CapsuleSidebar";
+ import {
+   composerDraftHasUserContent,
+   DraftId,
+@@ -3501,6 +3502,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
+       : undefined);
+   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
++  const startCapsuleChat = useStableCallback((projectRef: ScopedProjectRef) => {
++    if (isMobile) setOpenMobile(false);
++    void handleNewThread(projectRef);
++  });
+   return (
+     <SidebarFolderDrop>
+       <SidebarChromeHeader isElectron={isElectron} />
+@@ -3526,6 +3531,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                   onOpenAddProject={openAddProjectCommandPalette}
+                 />
+               }
++              capsules={
++                <CapsuleSidebar
++                  projects={projects}
++                  projectGroups={projectGroups}
++                  primaryEnvironmentId={primaryEnvironmentId}
++                  connectedEnvironmentIds={connectedEnvironmentIds}
++                  environmentLabelById={environmentLabelById}
++                  projectScopeKeys={projectScopeKeys}
++                  onShowChats={setProjectScopeKeys}
++                  onNewChat={startCapsuleChat}
++                />
++              }
+               onNewThread={handleNewThreadClick}
+               newThreadDisabled={projects.length === 0}
+               newThreadShortcutLabel={newThreadShortcutLabel}
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index 40a4e2526ca7a5c960740de87aef43942b55dff5..68d223ddc602705aa3f7868ce4afdb574729ac98 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -1,4 +1,8 @@
+ import { copySnapshot } from "./copySnapshot";
++import { CapsuleControl } from "../sigma/capsules/CapsuleControl";
++import { WorkspaceControl } from "../sigma/workspace/WorkspaceDialog";
++import { isWorkspaceCapsule } from "../sigma/workspace/workspaceModel";
++import { TeamsControl } from "../sigma/teams/TeamsControl";
+ import { VoiceInputSetup } from "./VoiceInputSetup";
+ import { useComposerTypingGuard } from "./useComposerTypingGuard";
+ import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
+@@ -48,6 +52,7 @@ import type {
+   RuntimeRequestId,
+   ScopedThreadRef,
+   ServerProvider,
++  ThreadGroup,
+   ThreadId,
+ } from "@t3tools/contracts";
+ import {
+@@ -519,6 +524,8 @@ export interface ChatComposerProps {
+   activeThreadModelSelection: ModelSelection | null | undefined;
+   reportedModelSelection?: ModelSelection | null;
+   activeProjectId: ProjectId | null;
++  projectRoot: string | null;
++  threadGroup: ThreadGroup | null | undefined;
+   projectName?: string | undefined;
+ 
+   compactThreadUnavailable: boolean;
+@@ -3152,6 +3159,39 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       : expandedControlsIconOnlyBlockCount;
+   const composerControls = (
+     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
++      {activeThreadId && canOperateThread && !showProviderUnavailable ? (
++        <div
++          key={JSON.stringify([environmentId, activeProjectId, activeThreadId])}
++          data-sigma-controls
++          className="flex shrink-0 items-center gap-0.5"
++        >
++          {activeProjectId &&
++          props.projectRoot &&
++          isWorkspaceCapsule(props.projectRoot, activeProjectId) ? (
++            <WorkspaceControl
++              environmentId={environmentId}
++              projectId={activeProjectId}
++              workspaceRoot={props.projectRoot}
++            />
++          ) : (
++            <CapsuleControl
++              environmentId={environmentId}
++              projectId={activeProjectId}
++              threadId={activeThreadId}
++              workspaceRoot={props.projectRoot}
++              group={props.threadGroup ?? null}
++            />
++          )}
++          <TeamsControl
++            groupId={props.threadGroup?.id ?? null}
++            environmentId={environmentId}
++            projectId={activeProjectId}
++            threadId={activeThreadId}
++            providers={providerStatuses}
++            lead={selectedModelSelection}
++          />
++        </div>
++      ) : null}
+       <ComposerControlsBar
+         environmentId={environmentId}
+         workspaceCwd={gitCwd}
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+index ae2f3058423652052f72653adecf397382440ebd..5e7a8693880104121e48a290d45a1422bb88250f 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+@@ -57,6 +57,7 @@ import {
+   PlusIcon,
+   SquareIcon,
+   UnplugIcon,
++  WaypointsIcon,
+ } from "lucide-react";
+ import { msg, T, useGT, useMessages, Var } from "gt-react";
+ import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+@@ -94,6 +95,7 @@ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+ import { useOwnerWindow } from "../../lib/ownerWindow";
+ import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+ import { useRightPanelStore } from "../../rightPanelStore";
++import { AgentGraphDialog } from "../sigma/graph/AgentGraphDialog";
+ 
+ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+ import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+@@ -560,6 +562,7 @@ export function ThreadRelationshipsPanel(props: {
+   const detachErrorToastId = useRef<string | null>(null);
+   const [stoppingId, setStoppingId] = useState<string | null>(null);
+   const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
++  const [graphOpen, setGraphOpen] = useState(false);
+   const threadScopeKey = scopedThreadKey(ref);
+   const previousExpanded = expandedPreviousKey === threadScopeKey;
+   // Derive graphs after hooks to preserve their compiler cache.
+@@ -752,8 +755,11 @@ export function ThreadRelationshipsPanel(props: {
+       (canDetach && sideChats.length > 0));
+   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
+   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
++  // A thread with no relations still has an execution log worth opening.
++  const graphAvailable =
++    props.showLineage && (lineageVisible || (projection?.runs.length ?? 0) > 0);
+ 
+-  if (!lineageVisible && !sideChatsVisible) {
++  if (!lineageVisible && !sideChatsVisible && !graphAvailable) {
+     return null;
+   }
+ 
+@@ -860,6 +866,43 @@ export function ThreadRelationshipsPanel(props: {
+     }
+   };
+ 
++  const openGraphThread = (threadId: ThreadId) => {
++    setGraphOpen(false);
++    const thread = graph.nodes.get(threadId)?.thread;
++    const isChild =
++      subagentsByThreadId.has(threadId) || thread?.lineage.parentThreadId === props.threadId;
++    if (
++      isChild &&
++      (subagentsByThreadId.has(threadId) ||
++        thread?.lineage.sideChat === true ||
++        thread?.lineage.relationshipToParent === "subagent")
++    ) {
++      openSideThreadRow(threadId, "primary");
++    } else {
++      openThread(threadId);
++    }
++  };
++
++  const agentGraphRow = (
++    <ul className="m-0 list-none p-0">
++      <li className="group relative flex h-8 items-center rounded-lg">
++        <ThreadDetailsControl
++          size="sm"
++          variant="ghost"
++          part="row"
++          aria-haspopup="dialog"
++          onClick={() => setGraphOpen(true)}
++        >
++          <WaypointsIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
++          <span className="min-w-0 flex-1 truncate text-left text-sm font-medium leading-4 text-foreground/85">
++            <T>Agent graph and log</T>
++          </span>
++          <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
++        </ThreadDetailsControl>
++      </li>
++    </ul>
++  );
++
+   const parentTitle =
+     mergeTargetThreadId === null
+       ? null
+@@ -1137,6 +1180,32 @@ export function ThreadRelationshipsPanel(props: {
+ 
+   return (
+     <TooltipProvider>
++      {graphAvailable ? (
++        <AgentGraphDialog
++          open={graphOpen}
++          onOpenChange={setGraphOpen}
++          environmentId={props.environmentId}
++          threadId={props.threadId}
++          graph={graph}
++          projection={projection}
++          providers={providers}
++          titles={resolvedThreadTitles}
++          isHidden={(threadId) =>
++            isHiddenRelation(threadId) ||
++            (hidingAnywhere && graph.nodes.get(threadId)?.missing === true)
++          }
++          onOpenThread={openGraphThread}
++        />
++      ) : null}
++      {graphAvailable && !lineageVisible ? (
++        <ThreadDetailsSection
++          headingId="thread-details-lineage-heading"
++          title={gt({ context: "thread details section: parent and child agents" })`Lineage`}
++          data-thread-relationships-panel
++        >
++          {agentGraphRow}
++        </ThreadDetailsSection>
++      ) : null}
+       {lineageVisible ? (
+         <ThreadDetailsSection
+           headingId="thread-details-lineage-heading"
+@@ -1242,6 +1311,7 @@ export function ThreadRelationshipsPanel(props: {
+               }
+             </ThreadLineageGroup>
+           ))}
++          {agentGraphRow}
+         </ThreadDetailsSection>
+       ) : null}
+       {sideChatsVisible ? (
+diff --git a/apps/web/src/components/chat/TimelineUserMessageRow.tsx b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+index 271e84671c9a300975af65a7fb211d2d9f26c31d..96df5f2930cf4f20dce5c5008a1707489ec43f8c 100644
+--- a/apps/web/src/components/chat/TimelineUserMessageRow.tsx
++++ b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
+@@ -1,4 +1,5 @@
+ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
++import { splitSigmaContext } from "../sigma/context";
+ import { InlineAudioPreview } from "../files/InlineAudioPreview";
+ import { filePreviewKind } from "@t3tools/shared/filePreview";
+ import type { MarkdownExtensions } from "~/markdown/wordsHast";
+@@ -616,7 +617,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
+     senderRef !== null &&
+     (row.message.linkedSender === undefined || linkedSenderEnvironment !== null);
+   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
+-  const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
++  const sigma = splitSigmaContext(resolvedContext.text);
++  const body = splitUserMessageFileQuotes(sigma.text, resolvedContext.records);
+   const annotationImages = new Map(
+     resolvedContext.records.flatMap((candidate) => {
+       const record = asKnownContextRecord(candidate);
+@@ -1241,6 +1243,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message"
+                   markdownCwd={ctx.markdownCwd}
+                   collapsible={!folded}
+                 />
++                {sigma.context !== null ? (
++                  <details className="mt-2 border-t border-current/10 pt-1.5 text-xs">
++                    <summary className="cursor-pointer text-muted-foreground">
++                      <T>Sigma context</T>
++                    </summary>
++                    <div className="mt-2 whitespace-pre-wrap break-words">{sigma.context}</div>
++                  </details>
++                ) : null}
+               </div>
+             )}
+           </div>
+diff --git a/apps/web/src/components/chat/composerPromptHistory.test.ts b/apps/web/src/components/chat/composerPromptHistory.test.ts
+index 899b9491c41a3e9449187c2a18fcbaa27c02c7e1..a717828437a10de7c17fd6d01ad87d4fa9dc8c07 100644
+--- a/apps/web/src/components/chat/composerPromptHistory.test.ts
++++ b/apps/web/src/components/chat/composerPromptHistory.test.ts
+@@ -1,5 +1,6 @@
+ import { ScheduledTaskId } from "@t3tools/contracts";
+ import { describe, expect, it } from "vite-plus/test";
++import { withSigmaContext } from "../sigma/context";
+ 
+ import {
+   buildComposerPromptHistoryEntries,
+@@ -24,6 +25,28 @@ function forward(position: ComposerPromptHistoryPosition | null, currentPrompt:
+ }
+ 
+ describe("recallableComposerPrompt", () => {
++  it("recalls only the request and sends the selected Sigma context once per change", () => {
++    const sent = withSigmaContext("Build it", [], "Review team", "First brief");
++    const history = [
++      { role: "user", text: sent },
++      { role: "assistant", text: "Done" },
++    ];
++    expect(sent).toContain("Review team");
++    expect(sent).toContain("First brief");
++    expect(recallableComposerPrompt(sent)).toBe("Build it");
++    expect(withSigmaContext("Continue", history, "Review team", "First brief")).toBe("Continue");
++    expect(withSigmaContext("Continue", history, "Review team", "Second brief")).toContain(
++      "Second brief",
++    );
++    expect(withSigmaContext("/compact", history, "Review team", "Second brief")).toBe("/compact");
++    const detached = withSigmaContext("Continue", history, "", undefined);
++    expect(detached).not.toContain("First brief");
++    expect(detached).toContain("Stop using");
++    expect(
++      withSigmaContext("Next", [...history, { role: "user", text: detached }], "", undefined),
++    ).toBe("Next");
++  });
++
+   it("removes canonical references without restoring dangling chips", () => {
+     const sent =
+       "Look at [Terminal](t3-context://v1/terminal/term-1) please\n    indented  code\n![image](t3-context://v1/image/img-1)";
+diff --git a/apps/web/src/components/chat/composerPromptHistory.ts b/apps/web/src/components/chat/composerPromptHistory.ts
+index c0dd695ca024c998485b3fe05eda07dba6a281c0..677f0c714ded540838158c57fb83158e348caa15 100644
+--- a/apps/web/src/components/chat/composerPromptHistory.ts
++++ b/apps/web/src/components/chat/composerPromptHistory.ts
+@@ -14,6 +14,7 @@ import { trimMessageText } from "@t3tools/shared/model";
+ import { Schema } from "effect";
+ import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
+ import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
++import { splitSigmaContext } from "../sigma/context";
+ 
+ const CLAUDE_ULTRATHINK_PREFIX = "Ultrathink:\n";
+ const REVIEW_COMMENT_BLOCK_PATTERN = /<review_comment\b[^>]*>[\s\S]*?<\/review_comment>/g;
+@@ -106,7 +107,7 @@ export function recallableComposerPrompt(
+   messageText: string,
+   keptContextIds: ReadonlySet<string> = new Set(),
+ ): string {
+-  let prompt = trimMessageText(messageText);
++  let prompt = splitSigmaContext(trimMessageText(messageText)).text;
+   if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
+     prompt = prompt.slice(CLAUDE_ULTRATHINK_PREFIX.length);
+   }
+diff --git a/apps/web/src/components/chat/restingComposerControlsMeasurement.ts b/apps/web/src/components/chat/restingComposerControlsMeasurement.ts
+index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e7152ca17c4 100644
+--- a/apps/web/src/components/chat/restingComposerControlsMeasurement.ts
++++ b/apps/web/src/components/chat/restingComposerControlsMeasurement.ts
+@@ -85,6 +85,8 @@ export function measureRestingComposerControls(
+   if (!leadingControl) return null;
+   const separator = controls.querySelector<HTMLElement>("[data-resting-controls-separator]");
+   const separatorWidth = separator ? elementOuterWidth(separator) : 0;
++  const sigma = controls.querySelector<HTMLElement>("[data-sigma-controls]");
++  const sigmaWidth = sigma ? elementOuterWidth(sigma) + gap : 0;
+   const overflow = controls.querySelector<HTMLElement>("[data-resting-controls-overflow]");
+   const separatorAndGapWidth = separatorWidth > 0 ? separatorWidth + gap : 0;
+   const blocks = Array.from(controls.querySelectorAll<HTMLElement>("[data-resting-block]"));
+@@ -93,10 +95,12 @@ export function measureRestingComposerControls(
+     gap,
+     naturalFixedWidth:
+       (picker ? providerModelPickerNaturalWidth(picker) : elementOuterWidth(leadingControl)) +
+-      separatorAndGapWidth,
++      separatorAndGapWidth +
++      sigmaWidth,
+     minimumFixedWidth:
+       (picker ? providerModelPickerMinimumWidth(picker) : elementOuterWidth(leadingControl)) +
+-      separatorAndGapWidth,
++      separatorAndGapWidth +
++      sigmaWidth,
+     blockWidths: widths.map((width) => width.natural),
+     iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
+     overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
+diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
+index 6fde79abf0ac3851452c705746d35768d4aa1446..4db49906e4ff336a5a211eeda02f7a088e6285d4 100644
+--- a/apps/web/src/components/chat/useComposerSend.ts
++++ b/apps/web/src/components/chat/useComposerSend.ts
+@@ -168,6 +168,15 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
+ import type { SessionPhase } from "../../types";
+ import type { DraftSessionState } from "../../composerDraftStore";
+ import { draftSendGroup } from "../../lib/draftThreadGroup";
++import { pendingCapsuleLoad, readCapsuleContext } from "../sigma/capsules/capsules";
++import { readWorkspaceContext } from "../sigma/workspace/workspaceContext";
++import {
++  isWorkspaceCapsule,
++  workspaceBrief,
++  type WorkspaceInput,
++} from "../sigma/workspace/workspaceModel";
++import { readTeamBrief } from "../sigma/teams/teams";
++import { withSigmaContext } from "../sigma/context";
+ import type { ComposerHandleRef } from "../../composerHandleContext";
+ import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
+ import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
+@@ -225,6 +234,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
+ type TimelineFollow = ReturnType<typeof useTimelineFollow>;
+ 
+ interface ComposerSendInput {
++  readonly previousMessages: readonly { role: string; text: string }[];
+   readonly workspaceMissing?: boolean;
+   readonly environmentId: EnvironmentId;
+   readonly routeThreadKey: string;
+@@ -1013,6 +1023,62 @@ export function useComposerSend(input: ComposerSendInput) {
+       return;
+     }
+     const threadIdForSend = activeThread.id;
++    const workspace = isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id);
++    const loadingCapsules = pendingCapsuleLoad(environmentId, activeProject.id);
++    let task: WorkspaceInput | undefined;
++    if (workspace || loadingCapsules) {
++      const before = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
++      sendInFlightRef.current = true;
++      try {
++        if (workspace) task = await readWorkspaceContext(environmentId, activeProject);
++        else await loadingCapsules;
++      } catch (error) {
++        if (isCurrentRouteThread())
++          setThreadError(
++            threadIdForSend,
++            thrownErrorMessage(error, m) ?? m(msg("Could not load the capsule. Please try again.")),
++          );
++        return;
++      } finally {
++        sendInFlightRef.current = false;
++      }
++      if (!isCurrentRouteThread()) return;
++      if (
++        composerDraftContentChanged(
++          before,
++          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
++        )
++      ) {
++        setThreadError(
++          threadIdForSend,
++          m(msg("Draft changed while preparing this message. Review it and send again.")),
++        );
++        return;
++      }
++    }
++    const capsule = task
++      ? {
++          brief: workspaceBrief(
++            task,
++            Boolean(activeThread.worktreePath) ||
++              sendEnvMode === "worktree" ||
++              multipleModelSelections !== null,
++          ),
++          teamId: task.teamId,
++        }
++      : readCapsuleContext(
++          environmentId,
++          activeProject.id,
++          threadIdForSend,
++          (isServerThread
++            ? activeThread.group
++            : draftSendGroup(draftThread?.group, environmentId)) ?? null,
++        );
++    if (capsule && "error" in capsule) {
++      setThreadError(threadIdForSend, capsule.error);
++      return;
++    }
++    const team = readTeamBrief(environmentId, activeProject.id, threadIdForSend, capsule?.teamId);
+     const sendSnapshot = snapshotComposerSend({
+       prompt: promptForSend,
+       images: composerImages,
+@@ -1167,12 +1233,18 @@ export function useComposerSend(input: ComposerSendInput) {
+     );
+     const messageIdForSend = newMessageId();
+     const messageCreatedAt = new Date().toISOString();
++    const promptWithContext = withSigmaContext(
++      messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
++      freshArm === undefined && multipleModelSelections === null ? input.previousMessages : [],
++      team,
++      capsule?.brief,
++    );
+     const outgoingMessageText = formatOutgoingPrompt({
+       provider: ctxSelectedProvider,
+       model: ctxSelectedModel,
+       models: ctxSelectedProviderModels,
+       effort: ctxSelectedPromptEffort,
+-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
++      text: promptWithContext,
+     });
+     if (
+       isCurrentRouteThread() &&
+@@ -1188,7 +1260,7 @@ export function useComposerSend(input: ComposerSendInput) {
+     for (const resolved of resolveMultipleModelTargets({
+       selections: multipleModelSelections ?? [],
+       providerInstanceEntries,
+-      messageText: messageTextForSend,
++      messageText: promptWithContext,
+     })) {
+       if ("error" in resolved) {
+         setThreadError(threadIdForSend, resolved.error);
+diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
+index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..0c8dbb30f8560dde756ce4dd600799093c5c8092 100644
+--- a/apps/web/src/components/chat/useMultipleModelSend.ts
++++ b/apps/web/src/components/chat/useMultipleModelSend.ts
+@@ -171,7 +171,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+               routeThreadKey,
+               target.selection.instanceId,
+               target.selection.model,
+-              sendSnapshot.messageText,
++              target.text,
+               // Context IDs survive draft restoration and attachment re-uploads.
+               context?.records.map((record) => record.contextId) ?? [],
+             ]),
+diff --git a/apps/web/src/components/chat/useRestingComposerControlsLayout.ts b/apps/web/src/components/chat/useRestingComposerControlsLayout.ts
+index 882aa14b369af754e9dd2231332220442cd8e16d..ac52aba6ac10df01dd4f264015b2a4cb1bede221 100644
+--- a/apps/web/src/components/chat/useRestingComposerControlsLayout.ts
++++ b/apps/web/src/components/chat/useRestingComposerControlsLayout.ts
+@@ -57,7 +57,7 @@ export function useRestingComposerControlsLayout(
+           currentHost,
+           controls,
+           ...controls.querySelectorAll<HTMLElement>(
+-            "[data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label]",
++            "[data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label], [data-sigma-controls]",
+           ),
+         ],
+         measure,
+diff --git a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
+index 552c325fd179a035f33926db5bb57620aba58a42..8e8e142f67a26147464573c01d74fa1ca929808e 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
+@@ -18,6 +18,8 @@ import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
+ export interface SidebarThreadHeaderProps {
+   hasProjects: boolean;
+   projectScope: ReactNode;
++  /** Shown even with no projects, so the first capsule can be created from here. */
++  capsules?: ReactNode;
+   onNewThread: (event: ReactMouseEvent) => void;
+   newThreadDisabled: boolean;
+   newThreadShortcutLabel: string | null | undefined;
+@@ -36,6 +38,7 @@ export interface SidebarThreadHeaderProps {
+ export function SidebarThreadHeader({
+   hasProjects,
+   projectScope,
++  capsules,
+   onNewThread,
+   newThreadDisabled,
+   newThreadShortcutLabel,
+@@ -128,6 +131,7 @@ export function SidebarThreadHeader({
+       </div>
+       <div className="flex shrink-0 items-center">
+         {hasProjects ? projectScope : null}
++        {capsules}
+         <SidebarHeaderIconButton
+           label={gt`New thread`}
+           tooltip={
+diff --git a/apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx b/apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx
+index dd666e58905de41960fb3ee9107812ed2865ae55..8dd2f1f25d653bd04e9b7b2fe39f6426de03aa69 100644
+--- a/apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx
++++ b/apps/web/src/components/workflows/WorkflowDefinitionEditor.tsx
+@@ -32,6 +32,7 @@ import {
+   staleAfterSave,
+ } from "./WorkflowDefinitionEditor.logic";
+ import { WorkflowsEmpty } from "./WorkflowsEmpty";
++import { TeamWorkflowDialog } from "../sigma/TeamWorkflowDialog";
+ 
+ type DefinitionEditor = Editor<"file", undefined, undefined>;
+ const createEditor: EditorFactory<undefined, undefined> = (editorType, options, editStateKey) =>
+@@ -390,6 +391,7 @@ export default function WorkflowDefinitionEditor({
+   });
+   const gt = useGT();
+   const [naming, setNaming] = useState<string | null>(null);
++  const [teamDraft, setTeamDraft] = useState<{ name: string; source: string } | null>(null);
+   // What the last delete said, on the page it belongs to: the file, or the list once it is gone.
+   const [refusal, setRefusal] = useState<{
+     readonly at: string | null;
+@@ -425,6 +427,7 @@ export default function WorkflowDefinitionEditor({
+   const begin = () => {
+     const wanted = (naming ?? "").trim();
+     if (wanted === "") return;
++    setTeamDraft(null);
+     setNaming(null);
+     open(/\.(ts|mts|js|mjs)$/.test(wanted) ? wanted : `${wanted}.ts`);
+   };
+@@ -496,7 +499,9 @@ export default function WorkflowDefinitionEditor({
+             source={shown?.source ?? ""}
+             revision={revision}
+             onDisk={shown?.problems ?? []}
+-            {...(shown === null ? { draft: NEW_FILE } : {})}
++            {...(shown === null
++              ? { draft: teamDraft?.name === file ? teamDraft.source : NEW_FILE }
++              : {})}
+             offline={away !== null}
+             onDelete={single || shown === null ? undefined : () => removeFile(file)}
+             onClose={() => onOpen(null)}
+@@ -512,7 +517,7 @@ export default function WorkflowDefinitionEditor({
+       {between}
+       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
+         <div className="mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6">
+-          <div className="flex items-start gap-3">
++          <div className="flex flex-wrap items-start gap-3">
+             <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+               <T>
+                 Every file in{" "}
+@@ -523,10 +528,20 @@ export default function WorkflowDefinitionEditor({
+               </T>
+             </p>
+             {single || !canChange ? null : naming === null ? (
+-              <Button size="sm" variant="outline" onClick={() => setNaming("")}>
+-                <PlusIcon />
+-                <T>New file</T>
+-              </Button>
++              <>
++                <TeamWorkflowDialog
++                  environmentId={environmentId}
++                  files={files}
++                  onDraft={(name, source) => {
++                    setTeamDraft({ name, source });
++                    open(name);
++                  }}
++                />
++                <Button size="sm" variant="outline" onClick={() => setNaming("")}>
++                  <PlusIcon />
++                  <T>New file</T>
++                </Button>
++              </>
+             ) : (
+               <form
+                 className="flex shrink-0 items-center gap-1"
