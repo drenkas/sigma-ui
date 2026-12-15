@@ -1,14 +1,34 @@
-# Sigma UI
+<h1 align="center">Sigma UI</h1>
 
-A custom frontend for T3 Code Desktop. Bring several repositories into a chat, choose models for each role, and inspect the resulting work in an agent graph and log.
+<p align="center">
+  <strong>Work across repositories, choose an agent team, and follow each run in T3 Code Desktop.</strong>
+</p>
 
-**Unofficial and independent.** Sigma UI is based on [T3 Code](https://github.com/pingdotgg/t3code). It is unaffiliated with T3 Tools, Inc. and receives no endorsement or maintenance from them.
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#capsules">Capsules</a> ·
+  <a href="#teams">Teams</a> ·
+  <a href="#agent-graph-and-log">Agent graph</a> ·
+  <a href="#workflows">Workflows</a> ·
+  <a href="#updates">Updates</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
 
-## Build and connect
+![The agent graph for a checkout review with three forks, a side chat and the selected chat’s execution log](docs/screenshots/agent-graph.webp)
 
-Check **About T3 Code**. The compatible desktop release and its exact upstream commit are in [t3-version.json](./t3-version.json). For a different version, follow [Updating](#updating).
+Sigma UI is an **unofficial custom frontend** for [T3 Code Desktop](https://t3.codes/download). Your installed app still runs the server, connects to providers and manages your chats. You can switch back from the desktop menu at any time.
 
-On macOS or Linux, install Git, Node.js and pnpm. The initial T3 0.1.16 release targets Node.js 26.14.0 and pnpm 12.26.0. From a terminal, run
+The examples below follow a checkout change across `payments-api` and `store-ui`. Screenshots use sample projects and T3’s Replay provider. Your model list comes from your connected providers.
+
+## Install
+
+### 1. Check your desktop version
+
+Open **About T3 Code**. This checkout targets **[T3 Code 0.1.16](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16)**. The [version file](t3-version.json) records the exact upstream commit. If your version differs, clone the repository below and follow [Updates](#updates) before switching frontends.
+
+For a local build on macOS or Linux, install [Git](https://git-scm.com/downloads), [Node.js with npm](https://nodejs.org/en/download) and [pnpm](https://pnpm.io/installation). T3 0.1.16 specifies Node.js `26.14.0` and pnpm `12.26.0`. Allow several GB of temporary disk space and an internet connection.
+
+### 2. Build the frontend
 
 ```sh
 git clone https://github.com/drenkas/sigma-ui.git
@@ -16,47 +36,174 @@ cd sigma-ui
 npm run build
 ```
 
-Open **View → Use Custom Frontend…** in T3 Code and select the folder printed by the build, for example `dist/0.1.16`. Confirm **Trust and Use** only for a build you trust. It has access to your conversations and connected environments. The desktop app supplies the server and providers.
+The build downloads the pinned T3 source, checks its commit, applies Sigma’s changes, installs the locked dependencies and runs the web checks. You can skip `npm install`. When the build finishes, it prints the full path to **`dist/0.1.16`**.
 
-Save drafts before switching or rebuilding. Choose **View → Restore Bundled Frontend** to return to the built-in UI.
+### 3. Connect it to T3 Code
 
-## Working in Sigma UI
+1. Save unsent drafts. Switching frontends reloads the window.
+2. Open **View → Use Custom Frontend…** in T3 Code Desktop. On Linux, press **Alt** if the menu is hidden.
+3. Choose **Browse…** or paste the printed path. Select the version folder containing `index.html`.
+4. Choose **Trust and Use**. Look for **Capsules** beside Projects in the sidebar and **Orchestration** beside the model picker in a writable chat.
 
-- **Capsules** in the sidebar let you create a multi-project workspace on one environment. Select projects, describe each role, add a Markdown brief and optionally pick a team. Creating the capsule opens its first chat. Use the chat menu’s **Move to project…** action to move an eligible existing chat into it.
-- **Orchestration** beside the model picker lets you choose models, effort and instructions for Workers, Review, UI and QA. The current model leads. Team presets are local to the device. A chat’s explicit choice, including Off, takes priority over capsule and project defaults.
-- **Sigma context** on a sent message shows the instructions the lead received. The first regular message and later changes carry this context. Delegation requires access to the host’s delegation tools.
-- **Thread details → Lineage → Agent graph and log** shows related agents, conversations and activity after a turn. Select a node for details. The graph shows up to 80 nodes and the log shows up to 120 events from loaded history.
-- **Workflows → Definitions → From team** creates a separate workflow draft when Workflows is enabled. Reorder steps, choose where to pause, review and save.
+Keep the build folder in place. T3 remembers it on this device. You can close the terminal.
 
-A workspace capsule is a T3 project with a `CAPSULE.md` brief in its own folder. T3 manages the folder list and permissions. Roles describe responsibilities. Local-mode chats can edit the same files, so use worktrees for independent changes. Archive the capsule project to put it away.
+> [!WARNING]
+> A custom frontend runs with your desktop permissions. It can read conversations, access connected environments and run commands. Only load a build you trust, including any later changes to its files.
 
-For smaller tasks within one project, use **Task capsules** to link a Markdown brief in `.sigma/capsules` to individual chats or a group. Open the panel to load external edits. If a refresh fails, reload before sending a message with the linked task. These files can appear in the project’s Git history.
+**To switch back**, choose **View → Restore Bundled Frontend**. This menu works even if the custom page is blank.
 
-## Updating
+## Capsules
 
-After T3 Code updates, use the exact installed version without the leading `v`. For example
+| What you want to share | Start here | What changes |
+| --- | --- | --- |
+| Several project folders and one brief | **Sidebar → Capsules → New capsule** | T3 creates a workspace with its own chats and tracked folders. |
+| A brief across chats in one project | **Composer → Task capsules → New task** | Sigma links a Markdown file to chats or a group. The chats keep their project. |
+
+### Work across repositories
+
+1. Add the repositories to T3 on the same environment. Open **Capsules → New capsule** and choose that environment.
+2. Name the capsule and write the goal in **Task brief**. For example, “Retrying a payment must never charge the customer twice.”
+3. Select the projects and describe each responsibility. The API handles duplicate requests. The store keeps the checkout state when a request fails.
+4. Optionally select a [team](#teams), then choose **Create capsule**. The first chat opens automatically.
+
+![New capsule with payments-api and store-ui selected and a different role for each repository](docs/screenshots/workspace.webp)
+
+Select a capsule in the sidebar to filter its chats. Use **+** beside the name to start another chat, or the pencil to change the brief, team or folders. Archive the capsule project in T3 when the work is finished.
+
+**Folder access.** T3 tracks the selected folders on the capsule project. Local-mode chats share those working files, so use worktrees for independent edits. The original projects keep their folder lists. Each chat’s permission mode and provider sandbox still apply, and some operations may need approval.
+
+### Move an existing chat into a capsule
+
+Wait for the chat to finish its current turn. Open its **⋯** menu, choose **Move to project…**, select the capsule and confirm **Move thread**. The conversation moves with the chat. Files stay where they are. To move it back, repeat the steps and select the original project.
+
+<details>
+<summary>See the destination picker with Checkout rollout selected</summary>
+
+![Move thread to project dialog showing the current folder and the selected Checkout rollout capsule](docs/screenshots/move-chat.webp)
+
+</details>
+
+### Link a task to several chats
+
+In a regular project, open **Task capsules → New task**, save a brief, then open another chat in that project. Choose **Task capsules → Link this chat** on the same task. You can also share a task with a chat group.
+
+![One task brief linked to Checkout review and Keyboard checks, with the Sent with messages badge](docs/screenshots/task-capsule.webp)
+
+**Sent with messages** identifies the active task. The most recently updated open task linked directly to the chat wins. If there is none, Sigma checks the group. **Detach this chat** removes the direct link. A group link may still apply. **Close** pauses the task for everyone and **Reopen** restores its links.
+
+### What the agent receives
+
+Expand **Sigma context** on a sent message to see the brief, project roles and team instructions sent to the lead. Sigma includes them on the first regular message and again when they change. When you clear the setup, the next regular message tells the lead to stop using it. Slash commands pass through unchanged.
+
+<details>
+<summary>See the exact project context sent with “Review the payment flow”</summary>
+
+![Expanded Sigma context showing the task brief, both project paths and roles, and instructions for delegation](docs/screenshots/context.webp)
+
+</details>
+
+A workspace keeps its brief in `CAPSULE.md` in the capsule’s own folder. T3 controls the tracked folders. Editing the Markdown alone cannot grant access. Single-project tasks live in `.sigma/capsules/*.md` and include chat IDs. Review these files before committing them. Open **Task capsules** on each device to discover tasks and use **Reload** after external edits.
+
+## Teams
+
+Open **Orchestration** beside the model picker and turn it on. The model you chose in the composer leads the team. Name the preset, enable the roles you need, then use **Add model** to assign one or more models per role. Set effort where supported and add instructions for each role.
+
+![The Studio team preset in the composer with Workers, Review, UI and QA enabled](docs/screenshots/orchestration.webp)
+
+| Role | Example instruction for the checkout change |
+| --- | --- |
+| **Workers** | Trace the retry path and reuse the payment key across attempts. |
+| **Review** | Check the integrated diff for duplicate charges and race conditions. |
+| **UI** | Preserve form values and return keyboard focus to the retry button. |
+| **QA** | Simulate a timeout followed by a retry and verify a single charge. |
+
+Try sending this as an ordinary chat message in the capsule.
+
+> A customer sees a timeout after submitting payment. Trace what happens when they click Retry. Fix any path that could charge them twice, then show the test that proves it.
+
+The lead receives the selected models and instructions. Actual delegation depends on the lead’s access to T3’s `delegate_task` tool and the selected providers.
+
+Presets are saved locally per environment. Editing a preset affects every chat using it on that device. A chat’s explicit choice, including **Off**, takes priority over the capsule team, then **Default team for this project**.
+
+## Agent graph and log
+
+After a turn, open **Thread details → Lineage → Agent graph and log**. The [checkout example](docs/screenshots/agent-graph.webp) shows three forks and a side chat.
+
+- Select a node to inspect its model, status, task and available results. Use **Open thread** or **Open subagent** to continue there.
+- Drag to pan, zoom with **Ctrl/⌘ + scroll**, or use **Fit to view** to see the whole graph. With a node focused, use **↑** and **↓** to move between agents.
+- Read the execution log from newest to oldest. It includes turns, checkpoints, questions and approvals. Choose **Load this thread’s activity** to fetch another chat’s history.
+
+The graph shows up to 80 nodes from the current thread’s known relationships. The log shows up to 120 events from loaded history.
+
+## Workflows
+
+Use a workflow when the same steps should run in a fixed order. Each agent receives the original task and the earlier agents’ reports.
+
+1. Enable **Settings → Labs → Workflows** on the target server.
+2. Open **Workflows** from the command palette. Choose **Definitions → From team**.
+3. Name the workflow, select a preset and reorder the steps. Turn on **Ask before each next step** to approve each handoff.
+4. Choose **Review draft**, inspect the generated definition and **Save**. Supply a project path or ID and a task when [starting a run](https://github.com/pingdotgg/t3code/blob/v0.1.16/docs/user/workflows.md#cli-commands).
+
+![Team workflow named checkout-review with two ordered steps and approval enabled](docs/screenshots/workflow.webp)
+
+The saved workflow keeps a copy of the models and instructions. Later preset edits leave it unchanged.
+
+## Updates
+
+**When Sigma UI changes**, run `git pull --ff-only` from a clean checkout. Check the updated [version file](t3-version.json) against your installed T3 version. If they match, rebuild in place.
+
+```sh
+npm run build
+```
+
+**When T3 Code changes**, check **About T3 Code** and substitute the installed version below, without the leading `v`.
 
 ```sh
 npm run update -- 0.1.16
 ```
 
-The command resolves the official release tag, verifies its commit, applies the integration patch, and runs the same checks and build. A successful update writes the new pin. Select the new version’s folder in T3 Code. Previous versions stay available for rollback.
+The updater resolves the official tag and builds against its commit. A successful version change updates `t3-version.json` locally. Select the new `dist/<version>` folder from **View → Use Custom Frontend…**. Earlier version folders remain available if you return to a matching desktop version.
 
-A missing tag, a tag that no longer matches the pin or an incompatible patch stops the build. If the patch conflicts, pass `--keep-source` after the version to keep the checkout for inspection. Update [the patch](./patches/web.patch) against the new release. After reviewing the diff, run `shasum -a 256 patches/web.patch > patches/web.patch.sha256` from the Sigma UI repository and retry the update. Verify the desktop bridge and server compatibility before relying on a new version.
+New T3 releases can change the integration points. If an update fails, restore the bundled frontend while you resolve the mismatch.
 
-## How it works
+## Troubleshooting
 
-The repository contains [Sigma components](./src), [the integration patch](./patches/web.patch), [build scripts](./scripts) and [browser scenarios](./scenarios). The build fetches a single upstream commit into a temporary checkout in `.work/`, installs upstream’s locked dependencies, generates translation catalogs, type-checks the web app, runs focused tests and builds the frontend without source maps. Allow several GB of temporary space and network access. The checkout is removed afterwards. pnpm keeps its own package cache. Neither the upstream checkout nor the compiled UI is tracked.
+| Symptom | What to check |
+| --- | --- |
+| `pnpm` is missing or installation fails | Check `node --version` and `pnpm --version` against the [build requirements](#install). |
+| The custom page is blank | Restore the bundled frontend. Verify the desktop version and select the version folder containing `index.html`. |
+| A tag is missing or the patch fails | Check the exact release number and [pinned commit](t3-version.json). An incompatible release needs an updated patch. |
+| A team is missing or no agents start | Check this device’s preset, enabled roles, provider availability and delegation tools. Check whether the chat is set to **Off**. |
+| A capsule cannot load | Use **Edit capsule** to recreate a missing `CAPSULE.md`. For a task file, reopen **Task capsules** and choose **Reload**. |
+| The graph is missing | Complete a turn and check that **Lineage** is visible in thread details. |
 
-Run `npm test` for offline tests of the build tools. Use `npm run build -- --keep-source` to keep an isolated checkout for debugging. To run the browser scenarios with T3’s Replay provider, go to the printed checkout and run
+<details>
+<summary><strong>Development and verification</strong></summary>
+
+[Components](src/) · [Integration patch](patches/web.patch) · [Build scripts](scripts/) · [Browser scenarios](scenarios/)
+
+The build uses a temporary checkout in `.work/`. It verifies the patch checksum, generates translation catalogs, type-checks the web app, runs focused tests and builds without source maps. The temporary source is removed by default. pnpm keeps its local package cache.
+
+```sh
+npm test
+npm run build -- --keep-source
+```
+
+The first command runs offline tests of the build tools. The second keeps the upstream checkout for debugging. From the printed **source checkout**, run the browser scenarios with T3’s Replay provider and an isolated T3 home.
 
 ```sh
 cd scripts
 PATH="$PWD/../node_modules/.bin:$PATH" E2E_TELEMETRY_DISABLED=1 ./node_modules/.bin/e2e run scenarios/sigma-*.e2e.ts --target web
 ```
 
-The scenarios use a disposable T3 home and require the browser tooling used by the pinned release. Make lasting edits in this repository. Changes to a temporary checkout do not carry over to the next build.
+For an incompatible release, append `--keep-source` after the version in the update command. Inspect the conflict in that checkout and make permanent changes in this repository. After reviewing any intentional patch changes, regenerate its checksum from the Sigma UI root and retry the update.
+
+```sh
+shasum -a 256 patches/web.patch > patches/web.patch.sha256
+```
+
+</details>
 
 ## License
 
-[MIT](./LICENSE). Upstream trademarks and brand assets remain subject to the [T3 Tools trademark policy](https://github.com/pingdotgg/t3code/blob/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff/TRADEMARK.md).
+[MIT](LICENSE). Sigma UI is independent of T3 Tools, Inc. T3 Tools does not endorse or maintain this project. The [upstream trademark policy](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md) covers its names and brand assets.
