@@ -357,7 +357,7 @@ verdict: pending          # PASS | CHANGES REQUESTED | pending
 reviewed_at: "<YYYY-MM-DD>"
 base: "<branch.base sha from .sdd.json — the whole diff is taken from here, also on the default branch>"
 head: "<HEAD sha>"
-diff_fingerprint: "<hash of ¦git diff <base>¦ + each untracked path and its hash>"
+diff_fingerprint: "<canonical reviewed-scope hash from stages/review.md §Scope>"
 reviewer: { providerInstanceId: "<id>", model: "<model>", options: {} }   # fresh context: yes
 stage1_open: 0            # must be 0 for PASS
 ---
@@ -366,10 +366,10 @@ stage1_open: 0            # must be 0 for PASS
 
 ## Scope
 
-<!-- instruction: written BEFORE the first question. The whole diff from ¦branch.base¦ — committed,
-staged and unstaged tracked changes (¦git diff <base>¦) plus every untracked file — with its stat, the
-commit list (¦git log <base>..HEAD --grep SDD-Task¦) and, when commits are off, the exact path list from
-the gate evidence (actual changed files). Name the foreignDirty paths that are out of scope. Reviewer
+<!-- instruction: written BEFORE the first question. Use stages/review.md §Scope for the
+path set from ¦branch.base¦ and its fingerprint at every check. Give the scope stat, commit
+list and actual changed paths from gate evidence. List excluded administrative files and
+unrelated foreignDirty paths. Any foreign overlap with SDD blocks the review. Reviewer
 role, model as configured, fresh context: yes, did not write any of the code or tests. -->
 
 - Diff: <files changed, insertions, deletions, untracked files>

@@ -393,7 +393,9 @@ the user. If no meaningful failing test can be written at all: ¦blocked¦ with
 7. **Accept and pin.** Record ¦test-run¦ evidence (command, exit code, quoted line,
    ¦acTrace¦, hashes of the test files, the delta) → ¦.sdd.json¦ ¦tasks.<id>.red¦,
    ¦testFiles¦, ¦testPackages¦; update the test-plan row's package if QA corrected
-   it. Add the delta to ¦ownedWrites¦. Set step ¦GREEN¦. From now on the tests are
+   it. For a sanctioned row correction, supersede evidence in every citing gate
+   in this same atomic state write (Quick: both ¦spec¦ and ¦test-plan¦).
+   Add the delta to ¦ownedWrites¦. Set step ¦GREEN¦. From now on the tests are
    **frozen**: GREEN may not edit them.
 
 ¦acTrace¦ is the explicit AC-to-test map every ¦test-run¦ evidence entry carries:
@@ -476,14 +478,15 @@ baseline taken ([red](red.md) §Writer baseline and delta).
    delta against the baseline (only allowed paths; ¦foreignDirty¦ untouched), runs
    the test command and each ¦acTrace¦ test, and confirms every AC of the task now
    passes, no test is skipped, disabled or weakened, and the diff does not hard-code
-   the tests' inputs. Its report ends ¦STATUS: DONE¦ with the exact commands,
-   exits, pass summary and per-AC results, or ¦FINDINGS¦.
+   the tests' inputs. Record exact commands, exits, pass summary and per-AC
+   results, ending with ¦Verification: GREEN¦ or
+   ¦Verification: NOT GREEN — <failing line>¦ (¦FILES: none¦).
 6. **The lead records.** Re-read the files and re-compute the hashes itself; take
    the exit codes and summary from the qa report (re-run the command only when the
    report lacks the exact command, exit or summary, or looks inconsistent). Record
    ¦test-run¦ evidence with ¦acTrace¦, the delta, hashes and the verifier's
    identity in ¦.sdd.json¦ ¦tasks.<id>.green¦, add the delta to ¦ownedWrites¦, set
-   step ¦REFACTOR¦. A violation or a ¦FINDINGS¦ report goes back to a worker (or to
+   step ¦REFACTOR¦. A violation or ¦Verification: NOT GREEN¦ goes back to a worker (or to
    the user for a violation); nothing is accepted on the worker's word.
 
 ## Escalation ladder (when GREEN stays red)
@@ -560,7 +563,7 @@ result:
 
 Any hard-gate failure means the task is not done: fix (a new GREEN or REFACTOR
 delegate) or escalate per [green](green.md). Record ¦test-run¦ evidence with
-commands, exits, ¦acTrace¦, and the **actual changed files**: the union of the RED,
+commands, exits, ¦acTrace¦, ¦testFiles¦ hashes, and the **actual changed files**: the union of the RED,
 GREEN and REFACTOR deltas, each with its hash (never ¦files_hint¦) →
 ¦.sdd.json¦ ¦tasks.<id>.gate¦.
 
@@ -591,8 +594,9 @@ this feature and branch): after the gate, with the task ¦done¦ in the status f
 
 1. **Account for the paths.** The commit set is exact file paths, never directories:
    the task's actual changed files, its task document, the tracker, ¦tasks.json¦ and
-   ¦.sdd.json¦. Each must be in ¦ownedWrites¦ with a fingerprint equal to the file
-   now (nothing touched it after SDD's last write) and absent from ¦foreignDirty¦.
+   ¦.sdd.json¦. Check the lead's external checkpoint for ¦.sdd.json¦. Each other
+   dirty path must be in ¦ownedWrites¦ with ¦commit: null¦, a fingerprint equal
+   to the file now and absent from ¦foreignDirty¦.
    Status files are dirty at every baseline by design; they pass because they are
    owned, not because they were clean. A path that is in ¦foreignDirty¦ **and** was
    changed by SDD holds someone else's uncommitted edits: never commit it partially,
@@ -613,8 +617,11 @@ SDD-AC: AC-04
    lane gets one gate and one commit with every task's trailers.
 3. **Verify and record.** ¦git show --stat¦ lists exactly the accounted set; store
    the sha in ¦.sdd.json¦ ¦tasks.<id>.commit¦, mark those ¦ownedWrites¦ entries
-   committed, add a ¦commit¦ evidence entry. If the hook fails, show its output, set
-   ¦blocked¦, stop.
+   committed, and add ¦commit¦ evidence with the immutable gate-time changed-file
+   and test hashes verified at that commit. Exclude ¦.sdd.json¦ from those
+   paths and ownership records. Persist this transition once without committing
+   it by itself, as in [git.md](../git.md). If the hook fails,
+   show its output, set ¦blocked¦, stop.
 
 When commits are off or consent is missing: no staging. Leave the task ¦done¦ on
 the strength of the gate evidence, set ¦commit: null¦, and list the task's exact
@@ -628,7 +635,7 @@ Tasks may touch the same file. When a later task's delta includes a path in an
 earlier task's gate evidence, then after the later task's gate the lead re-runs the
 earlier task's recorded commands (its ¦acTrace¦ tests, through a fresh qa verifier
 when code changed). Green and every AC still asserted → refresh: a new ¦test-run¦
-evidence entry with the new hashes that supersedes the old one, ¦tasks.<id>.gate¦
+evidence entry with current changed-file and ¦testFiles¦ hashes that supersedes the old one, ¦tasks.<id>.gate¦
 swapping the old id for it, status unchanged, committed history untouched. Red →
 the earlier task goes ¦review¦ / step ¦GATE¦ with the reason, and the later task's
 commit waits for the user. Resume
@@ -687,8 +694,8 @@ would do on the whole change, with fresh eyes.
 
 ## Gate
 
-An implemented change exists: every task ¦done¦ with valid evidence (commits, or with
-commits off the gate evidence still matching its recorded changed files), and
+An implemented change exists: every task ¦done¦ with valid current gate
+evidence and valid recorded commits, where present ([state.md](../state.md) §Resume), and
 ¦branch.base¦ is recorded in ¦.sdd.json¦. No recorded base → stop and ask the user
 which commit the feature started from; never guess. Nothing to review → run the
 delivery loop first. The review delegate must be fresh and must not be any delegate
@@ -696,20 +703,29 @@ that wrote a RED, GREEN or REFACTOR of this feature (check the evidence ¦source
 entries). If the host cannot provide one, say so: the review cannot be replaced and
 the feature cannot ship.
 
-## Scope — the whole diff from the recorded base
+## Scope — reviewed scope from the recorded base
 
 Always the **recorded ¦branch.base¦**, never a merge-base against some default
 branch, so it holds on the default branch too, with commits on or off:
 
-- ¦git diff <branch.base>¦ — committed, staged and unstaged tracked changes in one
-  diff — plus ¦git log <branch.base>..HEAD¦ for the ¦SDD-Task¦ / ¦SDD-AC¦ trailers;
-- every **untracked** file from ¦git status --porcelain --untracked-files=all¦,
-  read in full (a diff does not show them);
-- ¦foreignDirty¦ paths that SDD never wrote are listed as **out of scope** and
-  named in the record; they are not reviewed as the feature's own;
-- the **diff fingerprint** recorded as evidence: ¦git diff <branch.base>¦ hashed
-  together with each untracked path and its hash. A later change to any of it makes
-  the review ¦stale¦.
+- Build one repo-relative path set from ¦git diff <branch.base>¦ (use NUL-delimited
+  names and disable rename detection so both paths appear), all non-ignored
+  untracked paths, actual gate-evidence paths, and the feature documents read
+  for review. Include code, tests, new files and deletions. Read the selected
+  diff and untracked files; use ¦git log <branch.base>..HEAD¦ for AC trailers.
+- First check ¦foreignDirty¦ against SDD's ownership, evidence and required
+  paths. Any overlap blocks review and ship until resolved, including for
+  administrative files. List unrelated ¦foreignDirty¦ paths as out of scope.
+  Check staged SDD paths against the working-tree versions; resolve any
+  mismatched staged content before reviewing.
+- Exclude this feature's ¦.sdd.json¦, ¦_review/¦ and ¦CHANGELOG-entry.md¦, and the
+  runtime ¦.sigma/sdd/¦ tree from the fingerprint. Review artifacts and other
+  evidence retain their separate integrity checks.
+- Hash the canonical JSON of the base SHA and path records, sorted by
+  repo-relative path in byte order. Include each path's working-tree type,
+  Git mode and content hash (or a deletion marker). Use repo-relative literal
+  paths. Use this same reviewed scope and fingerprint at dispatch, final
+  review, self-check and ship, independent of how files were staged or committed.
 
 The reviewer reads only; the lead may hand it the command outputs, but the reviewer
 re-reads files itself.
@@ -761,14 +777,16 @@ read-only), then merge.
      withdraws it in writing after seeing the lead's evidence. The lead and the user
      cannot dismiss, defer or accept a stage-1 finding. A flaw in the AC itself is a
      spec change with the user and makes downstream gates stale.
-   - **stage-2:** **Fix now** (as above), **Defer** (spec §8 row with owner and due),
+   - **stage-2:** **Fix now** (as above), **Defer** (spec §8 row with owner and due,
+     superseding every citing gate together, including Quick's ¦spec¦ and
+     ¦test-plan¦, per [state.md](../state.md) §Sanctioned edits),
      or **Accept** with the reason as a ¦user-decision¦ (the only findings that may
      be accepted).
 5. **Fill the trace table** in the record: one row per AC — story, flow, task, test
    package, test name, commit (or evidence id), result ✓. A row that cannot be ✓ is a
    stage-1 finding.
 6. **Set the verdict** ¦PASS¦ or ¦CHANGES REQUESTED¦. ¦PASS¦ needs a final fresh
-   report on the current tree with **zero** stage-1 findings and every stage-2
+   report on the reviewed scope after any spec deferrals, with **zero** stage-1 findings and every stage-2
    finding fixed, deferred or accepted.
 
 ## Exit
@@ -785,13 +803,13 @@ read-only), then merge.
 1. every spec §5 AC id appears in the trace table; 2. every row has a test package,
 a test and a commit or evidence id; 3. every finding has a resolution and no
 stage-1 finding is open; 4. the verdict literal is ¦PASS¦ or ¦CHANGES REQUESTED¦;
-5. the fingerprint in the record equals the tree now.
+5. recompute the reviewed-scope fingerprint above and compare it with the record.
 
 ## Evidence and gate
 
 ¦review¦ evidence: the final report and the record (hashed), the reviewer's
 ¦{providerInstanceId, model, options}¦ and fresh-context statement, and the diff
-fingerprint. Gate ¦review¦ → ¦passed¦ only on ¦PASS¦ and a fingerprint that still
+fingerprint from §Scope. Gate ¦review¦ → ¦passed¦ only on ¦PASS¦ and a fingerprint that still
 matches. ¦CHANGES REQUESTED¦ keeps it ¦open¦ and sends the lead back to the loop.
 The gate cannot be waived.
 
@@ -823,8 +841,10 @@ it. It never merges, and never pushes or opens a PR unless the user asks for tha
 
 The ¦review¦ gate is ¦passed¦ on an **actual independent review**: ¦review¦ evidence
 from a fresh reviewer, verdict ¦PASS¦, **no open stage-1 finding** (only stage-2
-findings may remain, each fixed, deferred or accepted), and a diff fingerprint equal
-to the tree now. Anything else — no review, a self-review, a stale review, an open
+findings may remain, each fixed, deferred or accepted), and a matching fingerprint
+from [review's scope](review.md#scope--reviewed-scope-from-the-recorded-base).
+Recompute it at entry and again after verification and changelog generation before
+passing ship. Anything else — no review, a self-review, a stale review, an open
 stage-1 finding — means run [review](review.md) first. **The user cannot waive
 this**; if the user insists, say it is not possible and what would unblock it.
 
