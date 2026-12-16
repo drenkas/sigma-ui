@@ -95,7 +95,7 @@ describe("SDD sends", () => {
     // A previous user message that carries only a reminder-shaped tail still gets the full setup.
     const reminderOnly: Message = {
       role: "user",
-      text: `Old${"\n\n"}${MARKER}\n${SDD_CONTEXT_REMINDER}\n</sigma_context>`,
+      text: `Old\n\n${MARKER}\n${SDD_CONTEXT_REMINDER}\n</sigma_context>`,
     };
     const { context } = splitSigmaContext(
       withSigmaContext("Go", [reminderOnly, reminderOnly], BRIEF, "C", true),

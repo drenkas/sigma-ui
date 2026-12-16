@@ -17,19 +17,9 @@ export function splitSigmaContext(text: string) {
 
 /**
  * Appends the Sigma setup to a normal send as one removable `<sigma_context>` block.
- *
- * `sdd` marks `team` as an SDD lead brief (`buildSddBrief`). An SDD send always carries the whole
- * brief plus the recovery reminder, never a deduplicated or reminder-only block. The client cannot
- * see whether the model's context was compacted, and the roles, targets and settings exist only in
- * the brief, so any shortcut could leave the lead running without them. That costs the brief's size
- * on every normal send; capsule edits, a changed brief, a switch to or from Team and a detach all
- * need no special casing because there is no earlier-setup state to track. Without a context
- * (detach), `sdd` has no effect and the usual clear-and-dedup rules apply.
- *
- * What counts as a provider command depends on who asks. An SDD send asks T3 itself
- * (`isSlashCommand`): a message with `attachments` is never a command, and `/src/a.ts needs review`
- * is a path, so both carry the brief. Team sends and detaches keep the older, wider rule that any
- * leading `/word` is left untouched.
+ * `sdd` marks `team` as an SDD lead brief: it is always sent whole with the reminder, because the
+ * client cannot see whether the model compacted its context. SDD sends ask T3's `isSlashCommand`,
+ * so a path or a message with `attachments` carries the brief; Team sends keep any `/word`.
  */
 export function withSigmaContext(
   text: string,
