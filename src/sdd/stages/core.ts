@@ -104,8 +104,8 @@ Walk the stages in this order. Read a stage file only when you enter it.
 | 16 | review | review | [review](stages/review.md) | ¦_review/review-<date>.md¦ | never |
 | 17 | ship | lead | [ship](stages/ship.md) | verification, changelog, PR text | only on explicit request |
 
-Stages 13–15 repeat per task in dependency order; each task carries its own
-RED, GREEN and GATE state ([state.md](state.md) §Task state). Skipping a stage
+Stages 13–15 repeat per task in dependency order, routed by the active task's
+first unverified phase ([state.md](state.md) §Task state and §Resume). Skipping a stage
 records a reason in ¦.sdd.json¦ ¦stages.<id>.skipReason¦ and is re-validated on
 resume.
 
@@ -594,6 +594,7 @@ feature with no ADR file, including one where no decision scored 2 of 3.
   "gate":  { "state": "pending",  "evidence": [] },
   "testPackages": ["src/orders/__tests__"],
   "testFiles": [{ "path": "src/orders/__tests__/apply.test.ts", "hash": "<hash>" }],
+  "commitRequired": null,
   "commit": null,
   "blockedReason": null
 }
@@ -606,7 +607,11 @@ feature with no ADR file, including one where no decision scored 2 of 3.
   ¦.sdd.json¦ in one go.
 - The tasks stage creates every entry with ¦step¦ ¦null¦, ¦red¦, ¦green¦ and ¦gate¦
   ¦pending¦ with empty ¦evidence¦, empty ¦testPackages¦ and ¦testFiles¦, and
-  ¦commit¦ and ¦blockedReason¦ ¦null¦.
+  ¦commitRequired¦, ¦commit¦ and ¦blockedReason¦ ¦null¦.
+- ¦commitRequired¦ records the completion decision: ¦null¦ before the decision,
+  ¦true¦ when a commit is required, ¦false¦ for evidence-only completion.
+  Settings changes never clear a recorded commit requirement or turn an
+  evidence-only completion into a pending commit.
 - ¦red.state¦ and ¦green.state¦: ¦pending¦ ¦accepted¦ ¦stale¦. ¦gate.state¦:
   ¦pending¦ ¦passed¦ ¦failed¦ ¦stale¦. ¦evidence¦ lists the current evidence ids;
   "record evidence in ¦tasks.<id>.red¦" (or green, gate) means append the id there
@@ -620,9 +625,9 @@ feature with no ADR file, including one where no decision scored 2 of 3.
 - The task's **changed files** are the ¦paths¦ of its current ¦gate¦ evidence (the
   union of its writers' deltas, production and tests, with hashes at the last
   verification). There is no second list; ¦ownedWrites¦ says who wrote each path last.
-- Stages ¦red¦, ¦green¦ and ¦gate¦ are aggregates: ¦active¦ while any task is not
-  ¦done¦, ¦done¦ when every task's matching state is ¦accepted¦ or ¦passed¦, ¦stale¦
-  when any task's is.
+- Stages ¦red¦, ¦green¦ and ¦gate¦ summarize task evidence: ¦stale¦ if any
+  matching state is stale, otherwise ¦done¦ if all matching states are
+  ¦accepted¦ or ¦passed¦, otherwise ¦active¦ during delivery. Route by task.
 
 ## Branch, base and consent
 
@@ -654,8 +659,8 @@ equal the current ones. See [git.md](git.md).
 ## Resume
 
 Run on every session start and before every stage. Report the result to the user
-in three lines: what is valid, what became stale, what is next. Resume writes
-only the values listed in §Shape: gates ¦stale¦ or ¦open¦, stages ¦stale¦ or
+in three lines: what is valid, what became stale, what is next. For invalidation
+use only the values listed in §Shape: gates ¦stale¦ or ¦open¦, stages ¦stale¦ or
 ¦pending¦, tasks ¦review¦, ¦todo¦ or ¦blocked¦. A gate is never set to ¦review¦.
 
 1. **Parse.** Missing file → bootstrap (§Bootstrap and slug) or, if feature
@@ -677,14 +682,28 @@ only the values listed in §Shape: gates ¦stale¦ or ¦open¦, stages ¦stale¦
    ¦git merge-base --is-ancestor <sha> HEAD¦) and, for tasks, that its message
    carries ¦SDD-Task: <id>¦. Otherwise the commit is missing: the **gate** goes
    ¦stale¦, the **task** goes ¦review¦ at step ¦GATE¦, and the cause is reported.
-   If a task was interrupted at ¦COMMIT¦, reconcile a candidate commit using its
-   task trailers, exact changed paths and gate-time blobs before recording it.
-   If the match is ambiguous, ask before writing metadata or committing again.
+   Reconcile a required commit with no recorded sha, including a task marked
+   ¦done¦ / ¦COMMIT¦. Inspect history on the recorded branch since ¦branch.base¦
+   for the task trailers, exact accounted paths and gate-time blobs. Record one
+   exact candidate without committing again ([refactor-gate](stages/refactor-gate.md)
+   §Commit). Conflicting candidates, multiple matches or uncertain Git state →
+   stop and ask; never auto-retry an uncertain write. Zero candidates → confirm
+   from the checkpoint, index and branch history (including ref movements
+   since the checkpoint) that the attempt did not land and no Git write is
+   in flight. Then resume at
+   ¦COMMIT¦ after revalidating consent, ownership and the gate. If commits are
+   now off or consent is invalid, keep the requirement pending and stop without
+   staging or committing. Keep review and ship blocked while it is pending.
+   For older v1 tasks without ¦commitRequired¦, verify any recorded commit as
+   required. Reconcile a missing sha at ¦COMMIT¦ as required unless the recorded
+   handoff explicitly shows evidence-only completion. For other completed tasks
+   without a sha, require recorded evidence of that decision or ask.
 6. **Tasks marked done.**
    - With a commit: verify as above and compare its immutable changed-file and
      test hashes from the ¦commit¦ evidence with the blobs **at the task's own
      commit** (¦git rev-parse <sha>:<path>¦; require absence for deletions).
-   - With or without a commit: require ¦gate.state¦ ¦passed¦ with a green
+   - Require a valid recorded commit when required; allow a missing sha only for
+     intentional evidence-only completion. Require ¦gate.state¦ ¦passed¦ with a green
      ¦test-run¦. Compare the latest gate evidence's changed-file and
      ¦testFiles¦ hashes with the working tree. A mismatch is **explained** when
      ¦ownedWrites¦ shows a **later** task as the last writer of that path and the
@@ -696,20 +715,28 @@ only the values listed in §Shape: gates ¦stale¦ or ¦open¦, stages ¦stale¦
      step ¦GATE¦, ¦gate.state¦ ¦stale¦, reason reported. **Never send the task back
      to RED** because its production code changed: RED against code that already
      exists reports a false pass.
-   - ¦in_progress¦ or ¦review¦ with no commit: resume at the first state that is
-     not valid. ¦red¦ accepted and ¦testFiles¦ match → step ¦GREEN¦; ¦green¦
-     accepted and its changed files match → step ¦GATE¦; no valid evidence → ¦todo¦ (step
-     ¦SELECT¦), telling the user whether the changes are still in the tree.
+   - ¦in_progress¦ or ¦review¦: valid RED only → stage 14 ¦GREEN¦; valid GREEN
+     with matching changed files → stage 15 ¦GATE¦; valid gate with pending
+     required commit → stage 15 ¦COMMIT¦ (step 5). A task with no valid evidence
+     and no accepted RED resumes at stage 13, telling the user whether the
+     changes are still in the tree.
      Tests missing or their hashes changed without a later-task explanation make
      ¦red¦ ¦stale¦ and need the user. ¦blocked¦: ask retry or leave.
 7. **Upstream change impact.** If spec ACs changed, tasks whose ¦acs¦ include a
    changed or removed AC become ¦blocked¦ with ¦upstream-changed:<gate>¦ until
    the owning stage is re-run. Committed history is never rewritten; a correction
    is a new commit.
-8. **Continue** at the first stage in route order whose status is ¦stale¦, ¦active¦
-   or ¦pending¦, or whose gate is ¦open¦, ¦failed¦ or ¦stale¦. Pass over a
+8. **Continue** for document and feature stages at the first applicable stage
+   in route order whose status is ¦stale¦, ¦active¦ or ¦pending¦, or whose gate
+   is ¦open¦, ¦failed¦ or ¦stale¦. Pass over a
    ¦skipped¦ stage with a recorded reason while its N/A condition holds, even
    if its gate is open. If the skip no longer applies, set it to ¦pending¦.
+   For stages 13–15, continue at the first unverified phase of the active task
+   (including required ¦COMMIT¦ reconciliation). Aggregate statuses are for
+   reporting. If T1 has accepted RED and T2 is pending with a dependency on T1,
+   resume T1 at GREEN. Select a new task only after the active task completes.
+   Pick in dependency
+   order with verified dependencies; proceed to review once all tasks complete.
 
 ## Invalidation during a run
 
@@ -819,7 +846,7 @@ pathspec commit leaves them alone.
 Commands, per commit:
 
 ¦¦¦bash
-git status --porcelain -- <paths>     # empty: nothing to commit, skip silently
+git status --porcelain -- <paths>     # empty: skip only if no task commit is required
 git add -- <paths>                    # exact paths; only when consent is valid
 git commit -m "<message>" -- <paths>  # commits exactly those paths
 git show --stat --format=%H -1        # verify, record the sha as evidence
@@ -840,8 +867,9 @@ stage or task commit; never make a bookkeeping-only commit.
    Each ADR is its own commit, separate from ¦sad.md¦.
    Message: ¦<stage>: <slug> <document>¦, English, for example
    ¦specify: checkout-v2 spec.md¦.
-2. **Tasks.** After a task's gate is passed and its status files are set to
-   ¦done¦: one commit per verified task carrying only that task's files
+2. **Tasks.** After the gate passes, record the completion decision per
+   [refactor-gate](stages/refactor-gate.md) §Commit. When required, make one
+   commit per verified task carrying only that task's files
    (production, tests, its task documents, tracker row, ¦tasks.json¦ status): its
    changed-files list plus the status files and ¦.sdd.json¦.
    Message ¦<type>(<slug>): <task title>¦ and one trailer line per task and AC:
@@ -862,8 +890,9 @@ SDD-AC: AC-04
 
 Self-check first, then commit; a failed self-check means zero commits for that
 step. A commit failure sets the task ¦blocked¦ with the first line of the error
-(for a document commit the stage stays ¦active¦; gates have no ¦blocked¦ value);
-never leave ¦done¦ on disk without the commit when commits are on.
+(for a document commit the stage stays ¦active¦; gates have no ¦blocked¦ value).
+A task at ¦done¦ / ¦COMMIT¦ with a missing required sha still needs reconciliation
+([state.md](state.md) §Resume).
 
 ## Never, without the user explicitly asking for that exact action
 
