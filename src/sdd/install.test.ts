@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  SDD_READ_CONCURRENCY,
   SddInstallError,
   type SddFileRead,
   type SddFileRpc,
@@ -64,20 +65,41 @@ interface MockOptions {
   /** Writes to these paths succeed but change nothing. */
   readonly dropWrites?: readonly string[];
   readonly delayMs?: number;
+  /** Per-path read delay in ms, on top of `delayMs`. */
+  readonly delayFor?: (path: string) => number;
+  /** Runs as a read of `path` starts (`nth` counts that path's reads from 1); may change `disk`. */
+  readonly onRead?: (path: string, nth: number, disk: Map<string, string>) => void;
 }
 
 function mockFileSystem(options: MockOptions = {}) {
   const disk = new Map<string, string>(Object.entries(options.initial ?? {}));
   const reads: string[] = [];
   const writes: string[] = [];
+  /** Every read and write in the order it started, as `read:<path>` and `write:<path>`. */
+  const events: string[] = [];
+  const readCounts = new Map<string, number>();
+  let inFlight = 0;
+  let maxInFlight = 0;
   let failFrom = options.failWriteFrom ?? Infinity;
-  const pause = () =>
-    options.delayMs ? new Promise((resolve) => setTimeout(resolve, options.delayMs)) : undefined;
+  const pause = (path = "") => {
+    const ms = (options.delayMs ?? 0) + (options.delayFor?.(path) ?? 0);
+    return ms ? new Promise((resolve) => setTimeout(resolve, ms)) : undefined;
+  };
   const rpc: SddFileRpc = {
     async readFile(workdir, path): Promise<SddFileRead> {
       expect(workdir).toBe(cwd);
       reads.push(path);
-      await pause();
+      events.push(`read:${path}`);
+      const nth = (readCounts.get(path) ?? 0) + 1;
+      readCounts.set(path, nth);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        await pause(path);
+      } finally {
+        inFlight -= 1;
+      }
+      options.onRead?.(path, nth, disk);
       if (options.unreadable?.includes(path)) throw new Error("ENOTDIR: not a directory");
       const contents = disk.get(path);
       if (contents === undefined) return { exists: false };
@@ -92,6 +114,7 @@ function mockFileSystem(options: MockOptions = {}) {
       await pause();
       if (writes.length + 1 >= failFrom) throw new Error("EACCES: permission denied");
       writes.push(path);
+      events.push(`write:${path}`);
       if (!options.dropWrites?.includes(path)) disk.set(path, contents);
     },
   };
@@ -100,6 +123,8 @@ function mockFileSystem(options: MockOptions = {}) {
     disk,
     reads,
     writes,
+    events,
+    maxInFlight: () => maxInFlight,
     heal: () => {
       failFrom = Infinity;
     },
@@ -335,6 +360,145 @@ describe("tamper detection", () => {
     );
     expect(error.code).toBe("manifest-invalid");
     expect(fs.writes).toEqual([]);
+  });
+});
+
+describe("read concurrency", () => {
+  const many = Object.fromEntries(
+    Array.from({ length: 50 }, (_, i) => [`stages/f${String(i).padStart(2, "0")}.md`, `# ${i}\n`]),
+  );
+  const manyPath = (name: string) => `${dir}/stages/${name}.md`;
+  const manyInstalled = (): Record<string, string> => ({
+    ...Object.fromEntries(Object.entries(many).map(([name, text]) => [`${dir}/${name}`, text])),
+    [manifestPath]: serializeManifest("1", many),
+  });
+
+  it("verifies a 50-file package with bounded parallel reads and no writes", async () => {
+    const fs = mockFileSystem({ initial: manyInstalled(), delayMs: 2 });
+    const result = await ensure(fs.rpc, { files: many });
+    expect(result.status).toBe("unchanged");
+    expect(fs.reads).toHaveLength(51);
+    expect(new Set(fs.reads).size).toBe(51);
+    expect(fs.writes).toEqual([]);
+    expect(fs.maxInFlight()).toBeGreaterThan(1);
+    expect(fs.maxInFlight()).toBeLessThanOrEqual(SDD_READ_CONCURRENCY);
+  });
+
+  it("reads the whole package before the first write and keeps the manifest last", async () => {
+    const fs = mockFileSystem({ delayMs: 1 });
+    const result = await ensure(fs.rpc, { files: many });
+    expect(result.status).toBe("installed");
+    const firstWrite = fs.events.findIndex((event) => event.startsWith("write:"));
+    // 51 preflight reads (manifest and 50 files), then the first file's re-read, then its write.
+    expect(firstWrite).toBe(52);
+    expect(new Set(fs.events.slice(0, 51)).size).toBe(51);
+    expect(fs.writes).toHaveLength(51);
+    expect(fs.writes.at(-1)).toBe(manifestPath);
+    expect(fs.maxInFlight()).toBeLessThanOrEqual(SDD_READ_CONCURRENCY);
+  });
+
+  it("reports the first problem in bundle order, whichever read finishes first", async () => {
+    const fs = mockFileSystem({
+      initial: {
+        ...manyInstalled(),
+        [manyPath("f03")]: "edited early",
+        [manyPath("f40")]: "edited late",
+      },
+      delayFor: (path) => (path === manyPath("f03") ? 25 : 0),
+    });
+    fs.disk.delete(manyPath("f10"));
+    const error = await failure(ensure(fs.rpc, { files: many }));
+    expect(error.code).toBe("tampered");
+    expect(error.path).toBe(manyPath("f03"));
+    expect(fs.writes).toEqual([]);
+  });
+
+  it("stops starting reads once one fails, and writes nothing", async () => {
+    const fs = mockFileSystem({ unreadable: [manyPath("f00")], delayMs: 1 });
+    const error = await failure(ensure(fs.rpc, { files: many }));
+    expect(error.code).toBe("read-failed");
+    expect(error.path).toBe(manyPath("f00"));
+    expect(fs.reads.length).toBeLessThanOrEqual(1 + SDD_READ_CONCURRENCY);
+    expect(fs.writes).toEqual([]);
+  });
+});
+
+describe("changes after the preflight", () => {
+  const plan = `${dir}/stages/2-plan.md`;
+
+  it("reads a missing path again right before writing it", async () => {
+    const fs = mockFileSystem();
+    await ensure(fs.rpc);
+    const at = fs.events.indexOf(`write:${plan}`);
+    expect(fs.events[at - 1]).toBe(`read:${plan}`);
+    const manifestAt = fs.events.indexOf(`write:${manifestPath}`);
+    expect(fs.events[manifestAt - 1]).toBe(`read:${manifestPath}`);
+  });
+
+  it("does not read paths that already verified a second time", async () => {
+    const fs = mockFileSystem({ initial: { [`${dir}/core.md`]: files["core.md"] } });
+    await ensure(fs.rpc);
+    expect(fs.reads.filter((path) => path === `${dir}/core.md`)).toHaveLength(1);
+  });
+
+  it("never overwrites a file a user created after the preflight", async () => {
+    const fs = mockFileSystem({
+      onRead: (path, nth, disk) => {
+        if (path === plan && nth === 2) disk.set(plan, "my plan");
+      },
+    });
+    const error = await failure(ensure(fs.rpc));
+    expect(error.code).toBe("tampered");
+    expect(error.path).toBe(plan);
+    expect(fs.writes).toEqual([`${dir}/core.md`, `${dir}/stages/1-spec.md`]);
+    expect(fs.disk.get(plan)).toBe("my plan");
+    expect(fs.disk.has(manifestPath)).toBe(false);
+
+    // The folder is not trusted on the next send either.
+    fs.writes.length = 0;
+    expect((await failure(ensure(fs.rpc))).code).toBe("tampered");
+    expect(fs.writes).toEqual([]);
+    expect(fs.disk.get(plan)).toBe("my plan");
+  });
+
+  it("accepts a file that appeared with exactly the bundled bytes", async () => {
+    const fs = mockFileSystem({
+      onRead: (path, nth, disk) => {
+        if (path === plan && nth === 2) disk.set(plan, files["stages/2-plan.md"]);
+      },
+    });
+    const result = await ensure(fs.rpc);
+    expect(result.status).toBe("completed");
+    expect(result.written).not.toContain(plan);
+    expect(result.written.at(-1)).toBe(manifestPath);
+    expect(fs.writes).not.toContain(plan);
+    expect(fs.disk.get(manifestPath)).toBe(serializeManifest("1", files));
+  });
+
+  it("never overwrites a manifest a user created after the preflight", async () => {
+    const fs = mockFileSystem({
+      onRead: (path, nth, disk) => {
+        if (path === manifestPath && nth === 2) disk.set(manifestPath, "my manifest");
+      },
+    });
+    const error = await failure(ensure(fs.rpc));
+    expect(error.code).toBe("manifest-invalid");
+    expect(error.path).toBe(manifestPath);
+    expect(fs.writes).not.toContain(manifestPath);
+    expect(fs.disk.get(manifestPath)).toBe("my manifest");
+  });
+
+  it("accepts a manifest that appeared with exactly the bundled bytes", async () => {
+    const fs = mockFileSystem({
+      onRead: (path, nth, disk) => {
+        if (path === manifestPath && nth === 2)
+          disk.set(manifestPath, serializeManifest("1", files));
+      },
+    });
+    const result = await ensure(fs.rpc);
+    expect(result.status).toBe("completed");
+    expect(result.written).toHaveLength(bundleSize);
+    expect(fs.writes).not.toContain(manifestPath);
   });
 });
 
