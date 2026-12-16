@@ -428,8 +428,8 @@ silently). Template: [templates/sdd-state.json](templates/sdd-state.json).
   "evidence": [],
   "waivers": [],
   "branch": { "name": "main", "base": "<40-hex sha>", "consent": null },
-  "foreignDirty": [],
-  "ownedWrites": [],
+  "foreignDirty": {},
+  "ownedWrites": {},
   "roles": { "analyst": [], "architect": [], "planner": [], "research": [],
              "workers": [], "ui": [], "qa": [], "review": [] },
   "commands": { "unit": null, "integration": null, "lint": null, "vet": null, "build": null },
@@ -498,7 +498,7 @@ resume and whenever the setup changes:
 { "id": "E7", "gate": "spec", "task": null, "kind": "document",
   "at": "2026-01-05T10:12:00Z", "source": "lead",
   "paths": [{ "path": "docs/features/checkout-v2/spec.md", "hash": "<hash>" }],
-  "command": null, "exit": null, "commit": null, "supersedes": null,
+  "command": null, "exit": null, "commit": null, "supersedes": null, "acTrace": null,
   "summary": "spec self-check 6/6" }
 ¦¦¦
 
@@ -506,25 +506,32 @@ resume and whenever the setup changes:
   ¦_review/¦), ¦user-decision¦ (verbatim quote), ¦commit¦.
 - ¦hash¦ is ¦git hash-object -- <path>¦ (or ¦shasum -a 256¦ outside git).
 - A ¦test-run¦ records ¦command¦, ¦exit¦, the failing line for RED or the pass
-  summary for GREEN, the test files' hashes, and in ¦paths¦ the files the writer
-  **really changed** (its delta), never the plan's ¦files_hint¦.
+  summary for GREEN, the test files' hashes, an ¦acTrace¦ (¦[{ "ac", "path",
+  "test" }]¦, one entry per AC of the task per asserting test) and in ¦paths¦ the
+  files the writer **really changed** (its delta), never the plan's ¦files_hint¦.
+  A task's gate evidence holds the union of its RED, GREEN and REFACTOR deltas:
+  those are its **changed files**.
 - Evidence is never edited. A gate cites the **current** entries in
   ¦gates.<id>.evidence¦; a corrected fact is a new entry whose ¦supersedes¦ names
   the old id, and the gate's list swaps the old id for the new one. Resume
   re-hashes only current entries.
 
-### Normalized hashes (status-bearing files)
+### Status-bearing files: hash and shapeHash
 
-The lead rewrites statuses in ¦tasks.json¦ and task-file frontmatter, so a gate
-must not hash them raw. Evidence for these files carries ¦"norm": "status"¦ and
-the hash of the file **without** the lead-owned fields:
+The lead rewrites statuses and steps all run long, so a gate that cites
+¦tasks.json¦, ¦tasks/tracker.md¦ or a task file must not break on them. Each such
+path entry carries ¦hash¦ (the file as is) and ¦shapeHash¦ (the file with the
+**values** of ¦status¦ and ¦step¦ blanked: in ¦tasks.json¦ every ¦status¦, in the
+tracker the Status and Step columns, in a task file the frontmatter ¦status¦ and
+¦step¦), hashed with ¦git hash-object --stdin¦ on the blanked text.
 
-- ¦tasks.json¦ (one property per line): ¦sed -E 's/"status": *"[a-z_]+"/"status": "todo"/' <file> | git hash-object --stdin¦
-- task file: drop ¦status:¦ and ¦step:¦ from the frontmatter only:
-  ¦awk 'NR==1&&/^---$/{f=1;print;next} f&&/^---$/{f=0} !(f&&/^(status|step):/)' <file> | git hash-object --stdin¦
-
-¦tasks/tracker.md¦ is lead-owned and never part of a gate's evidence. A status
-change therefore never makes a gate stale.
+- A lead status or step transition is a **legal update**: edit the files, re-hash,
+  append a superseding ¦document¦ entry and point the gate at it, all in the same
+  ¦.sdd.json¦ write. The gate stays ¦passed¦.
+- On resume a file whose ¦hash¦ differs but whose ¦shapeHash¦ matches, with the
+  status agreeing across the three files and ¦.sdd.json¦, is a legal update cut off
+  before its refresh: refresh the evidence. A different ¦shapeHash¦ with no recorded
+  edit means the plan changed from outside: gate ¦stale¦.
 
 ### Sanctioned edits
 
@@ -538,7 +545,8 @@ the gate.
 
 | Edit | By | Region | Cited by |
 |---|---|---|---|
-| status fields | lead | frontmatter ¦status¦ ¦step¦, ¦tasks.json¦ ¦status¦ | tasks (normalized, nothing to append) |
+| status or step | lead | the status-bearing fields above | tasks (¦shapeHash¦) |
+| split, re-estimate, corrected inline slice | lead, with the user's approval | task files and ¦tasks.json¦; touched self-check items and the fresh review re-run if deps, ACs or a slice changed | tasks |
 | inline ¦## Test plan¦ (quick only) | qa | new section of ¦spec.md¦ | spec |
 | review deferral | lead | a row in ¦spec.md¦ §8 with owner and due, no AC touched | spec |
 | ADR and waiver rows | architect, lead | ¦sad.md¦ §9 | sad |
@@ -571,7 +579,6 @@ exists only if its written report says ¦CONCUR¦.
   "gate":  { "state": "pending",  "evidence": [] },
   "testPackages": ["src/orders/__tests__"],
   "testFiles": [{ "path": "src/orders/__tests__/apply.test.ts", "hash": "<hash>" }],
-  "changed": [{ "path": "src/orders/apply.ts", "hash": "<hash>" }],
   "commit": null,
   "blockedReason": null
 }
@@ -582,15 +589,18 @@ exists only if its written report says ¦CONCUR¦.
   ¦tasks/tracker.md¦ and the task frontmatter; the lead writes all three and
   ¦.sdd.json¦ in one go.
 - ¦red.state¦ and ¦green.state¦: ¦pending¦ ¦accepted¦ ¦stale¦. ¦gate.state¦:
-  ¦pending¦ ¦passed¦ ¦failed¦ ¦stale¦. ¦evidence¦ lists current evidence ids.
+  ¦pending¦ ¦passed¦ ¦failed¦ ¦stale¦. ¦evidence¦ lists the current evidence ids;
+  "record evidence in ¦tasks.<id>.red¦" (or green, gate) means append the id there
+  and refresh ¦state¦.
 - Order holds: ¦green¦ is not ¦accepted¦ while ¦red¦ is not, ¦gate¦ is not ¦passed¦
   while ¦green¦ is not. A stale state makes every later one ¦stale¦.
 - ¦red¦ accepted: independent QA's GOOD red reproduced by the lead, ¦testFiles¦
   frozen. ¦green¦ accepted: ¦Status: GREEN¦ from the worker **and** a fresh QA
   verification, recorded by the lead. ¦gate¦ passed: unit, integration (or a
   labelled NON-red), lint and vet per [refactor-gate](stages/refactor-gate.md).
-- ¦changed¦ is the union of the task's writer deltas (production and tests, from
-  ¦ownedWrites¦), with hashes at the last verification.
+- The task's **changed files** are the ¦paths¦ of its current ¦gate¦ evidence (the
+  union of its writers' deltas, production and tests, with hashes at the last
+  verification). There is no second list; ¦ownedWrites¦ says who wrote each path last.
 - Stages ¦red¦, ¦green¦ and ¦gate¦ are aggregates: ¦active¦ while any task is not
   ¦done¦, ¦done¦ when every task's matching state is ¦accepted¦ or ¦passed¦, ¦stale¦
   when any task's is.
@@ -600,7 +610,8 @@ exists only if its written report says ¦CONCUR¦.
 ¦branch.name¦ is the current branch (¦git branch --show-current¦, empty means
 detached: no commits). ¦branch.base¦ is the full sha of HEAD when the feature
 started: written **once**, never updated by a merge, a rebase, a resume or a new
-session. It is the start of the feature's diff (review uses ¦branch.base..HEAD¦).
+session. It is the start of the feature's diff (review diffs from ¦branch.base¦, never
+from a merge-base with some default branch).
 ¦null¦ only outside a git repo or before the first commit. If it is no longer an
 ancestor of HEAD, stop and ask. ¦branch.consent¦ is ¦null¦ or
 ¦{ "feature": "<slug>", "branch": "<name>", "grantedAt": "...", "quote": "..." }¦.
@@ -628,8 +639,9 @@ only the values listed in §Shape: gates ¦stale¦ or ¦open¦, stages ¦stale¦
    start ¦open¦ and are re-checked, never assumed. Unknown ¦version¦ → stop.
 2. **Settings.** Apply §Settings: the latest setup wins; record and reassess.
 3. **Documents.** Walk gates in route order. For each ¦passed¦ or ¦waived¦ gate
-   re-hash every path of its **current** evidence (normalized where marked). A
-   missing file or a different hash makes the gate ¦stale¦.
+   re-hash every path of its **current** evidence. A missing file or a different
+   hash makes the gate ¦stale¦, except a status-bearing file whose ¦shapeHash¦
+   still matches (§Status-bearing files: hash and shapeHash).
 4. **Downstream invalidation.** A stale gate makes every later gate and stage
    ¦stale¦ (skipped stages keep their skip, but re-evaluate the N/A condition
    against the changed document). Order: discovery, interview, spec, clarify, ux,
@@ -641,23 +653,26 @@ only the values listed in §Shape: gates ¦stale¦ or ¦open¦, stages ¦stale¦
    carries ¦SDD-Task: <id>¦. Otherwise the commit is missing: the **gate** goes
    ¦stale¦, the **task** goes ¦review¦ at step ¦GATE¦, and the cause is reported.
 6. **Tasks marked done.**
-   - With a commit: verify as above, and compare ¦testFiles¦ and ¦changed¦ with
-     the blobs **at the task's own commit** (¦git rev-parse <sha>:<path>¦), not
-     at HEAD: a later task may legitimately have edited the same file.
+   - With a commit: verify as above, and compare ¦testFiles¦ and the changed
+     files with the blobs **at the task's own commit** (¦git rev-parse
+     <sha>:<path>¦), not at HEAD: a later task may legitimately have edited the
+     same file.
    - **Without a commit** (autoCommit off, no consent, or commit pending): ¦done¦
      is valid only if ¦gate.state¦ is ¦passed¦ with a green ¦test-run¦ and every
-     path in ¦changed¦ and ¦testFiles¦ matches its recorded hash. A mismatch is
-     **explained** when ¦ownedWrites¦ shows a **later** task as the last writer
-     of that path and the working tree still holds its fingerprint. Explained →
-     re-run the task's test packages and re-check that each AC in its ¦acs¦ is
-     still asserted and green; all green → append superseding gate evidence with
-     the current hashes (same update). Not explained (an unaccounted or foreign
-     edit) or not green → task ¦review¦ at step ¦GATE¦, ¦gate.state¦ ¦stale¦,
-     reason reported. **Never send the task back to RED** because its production
-     code changed: RED against code that already exists reports a false pass.
+     changed file (the real delta list, never ¦files_hint¦) and every ¦testFiles¦
+     entry matches its recorded hash. A mismatch is **explained** when
+     ¦ownedWrites¦ shows a **later** task as the last writer of that path and the
+     working tree still holds its fingerprint. Explained → re-run the task's
+     ¦acTrace¦ tests (through a fresh qa verifier when code changed) and confirm
+     every AC in its ¦acs¦ is still asserted and green; all green → append
+     superseding gate evidence with the current hashes (same update). Not
+     explained (an unaccounted or foreign edit) or not green → task ¦review¦ at
+     step ¦GATE¦, ¦gate.state¦ ¦stale¦, reason reported. **Never send the task back
+     to RED** because its production code changed: RED against code that already
+     exists reports a false pass.
    - ¦in_progress¦ or ¦review¦ with no commit: resume at the first state that is
      not valid. ¦red¦ accepted and ¦testFiles¦ match → step ¦GREEN¦; ¦green¦
-     accepted and ¦changed¦ match → step ¦GATE¦; no valid evidence → ¦todo¦ (step
+     accepted and its changed files match → step ¦GATE¦; no valid evidence → ¦todo¦ (step
      ¦SELECT¦), telling the user whether the changes are still in the tree.
      Tests missing or their hashes changed without a later-task explanation make
      ¦red¦ ¦stale¦ and need the user. ¦blocked¦: ask retry or leave.
@@ -717,13 +732,15 @@ branch name and wait.
 
 ## Ownership: foreign dirt, owned writes, deltas
 
-Two lists in ¦.sdd.json¦ keep SDD's files apart from the user's:
+Two maps in ¦.sdd.json¦, keyed by repo-relative path, keep SDD's files apart from
+the user's:
 
-- ¦foreignDirty¦ — ¦[{ "path", "state", "fingerprint" }]¦: every dirty path SDD did
-  not write. ¦state¦ is the two-letter porcelain code.
-- ¦ownedWrites¦ — ¦[{ "path", "fingerprint", "writer", "stage", "tasks",
-  "at", "commit" }]¦: one row per path SDD's writers created or changed, with the
-  **last fingerprint** the lead verified and ¦commit¦ ¦null¦ until committed.
+- ¦foreignDirty¦ — ¦{ "<path>": { "state", "fingerprint" } }¦: every dirty path SDD
+  did not write. ¦state¦ is the two-letter porcelain code.
+- ¦ownedWrites¦ — ¦{ "<path>": { "fingerprint", "writer", "stage", "tasks", "at",
+  "commit" } }¦: one entry per path SDD's writers created or changed, with the
+  **last fingerprint** the lead verified, the tasks that wrote it in order, and
+  ¦commit¦ ¦null¦ until committed.
 
 A **fingerprint** is ¦git hash-object -- <path>¦ of the working-tree file, or
 ¦"deleted"¦. **Snapshot** = ¦git status --porcelain=v1 -z -uall¦ (staged, unstaged
@@ -734,20 +751,21 @@ path the next writer may touch.
    path. It is **owned** when ¦ownedWrites¦ has it with ¦commit: null¦ and the
    working-tree fingerprint (and, if staged, the staged blob) equals the recorded
    one. Everything else is **foreign**: add or refresh it in ¦foreignDirty¦. A path
-   that is clean now closes its ¦ownedWrites¦ row (¦commit¦ the sha, or
+   that is clean now closes its ¦ownedWrites¦ entry (¦commit¦ the sha, or
    ¦"external"¦) and leaves ¦foreignDirty¦. Own uncommitted documents and tests
    from earlier stages are therefore **not** a reason to stop, with ¦autoCommit¦
    on or off; a later writer may change them.
 2. **Same-path rule.** If a path the next writer may touch is in ¦foreignDirty¦,
    or is dirty and not owned, do not dispatch. Ask the user: adopt it (record
-   their words as ¦user-decision¦, move the row to ¦ownedWrites¦ with
+   their words as ¦user-decision¦, move the entry to ¦ownedWrites¦ with
    ¦"adopted": true¦; a commit will then include their edits, and you say so),
    wait until it is committed or cleaned by them, or change the plan.
 3. **Delta** (after every writer). Take a second snapshot. The **delta** is every
    path whose fingerprint differs from the first, including created and deleted
    ones. Each must be in the writer's allowed list, must not be in ¦foreignDirty¦,
    and must match the report's ¦FILES¦ list. Then upsert it into ¦ownedWrites¦ with
-   the new fingerprint, writer, stage and task, and into the task's ¦changed¦. A
+   the new fingerprint, writer, stage and task (it also becomes part of the
+   task's changed files in its evidence, [state.md](state.md) §Task state). A
    path outside the list, a same-path change to foreign dirt, or an unreported
    change is a violation: report it, record it in ¦foreignDirty¦ (so it is never
    committed), do not revert it.
@@ -759,7 +777,7 @@ moves is simply refreshed. Another feature's files are foreign too.
 
 ## What you may commit
 
-Exact paths only. A path is committable only if it is in ¦ownedWrites¦ with
+Exact file paths only, never directories. A path is committable only if it is in ¦ownedWrites¦ with
 ¦commit: null¦, **not** in ¦foreignDirty¦, and its working-tree fingerprint still
 equals the recorded one — an edit after the lead verified it is unaccounted and
 stops the commit. If anything is wrong, stop and ask. Never include other dirty
@@ -775,7 +793,7 @@ git commit -m "<message>" -- <paths>  # commits exactly those paths
 git show --stat --format=%H -1        # verify, record the sha as evidence
 ¦¦¦
 
-After the commit, set ¦commit¦ on each committed ¦ownedWrites¦ row.
+After the commit, set ¦commit¦ on each committed ¦ownedWrites¦ entry.
 
 ## What you commit and when — serially, by you alone
 
@@ -790,7 +808,7 @@ After the commit, set ¦commit¦ on each committed ¦ownedWrites¦ row.
 2. **Tasks.** After a task's gate is passed and its status files are set to
    ¦done¦: one commit per verified task carrying only that task's files
    (production, tests, its task documents, tracker row, ¦tasks.json¦ status): its
-   ¦changed¦ list plus the status files.
+   changed-files list plus the status files.
    Message ¦<type>(<slug>): <task title>¦ and one trailer line per task and AC:
 
 ¦¦¦text

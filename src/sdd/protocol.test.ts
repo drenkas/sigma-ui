@@ -571,8 +571,10 @@ describe("SDD cross-file consistency", () => {
     expect(Object.keys(template).sort()).toEqual(Object.keys(shape).sort());
     expect(Object.keys(template.branch ?? {})).toEqual(["name", "base", "consent"]);
     expect(Object.keys(shape.branch ?? {})).toEqual(["name", "base", "consent"]);
-    expect(template.foreignDirty).toEqual([]);
-    expect(template.ownedWrites).toEqual([]);
+    for (const ledger of ["foreignDirty", "ownedWrites"]) {
+      expect(`${ledger}:${JSON.stringify(template[ledger])}`).toBe(`${ledger}:{}`);
+      expect(`${ledger}:${JSON.stringify(shape[ledger])}`).toBe(`${ledger}:{}`);
+    }
     expect(Object.keys(template.roles ?? {})).toEqual([...SDD_ROLE_IDS]);
     expect(Object.keys(shape.roles ?? {})).toEqual([...SDD_ROLE_IDS]);
     for (const roleId of SDD_ROLE_IDS) expect(template.roles?.[roleId]).toEqual([]);
@@ -589,7 +591,6 @@ describe("SDD cross-file consistency", () => {
       "gate",
       "testPackages",
       "testFiles",
-      "changed",
       "commit",
       "blockedReason",
     ]);
@@ -701,18 +702,19 @@ describe("SDD cross-file consistency", () => {
   it("resumes pending stages and per-task state without inventing gate statuses", () => {
     const resume = section("state.md", "Resume");
     expect(resume).toMatch(/\*\*Continue\*\*[\s\S]*`pending`/);
-    expect(resume).toContain("Never send the task back to RED");
+    expect(resume).toMatch(/Never send the task back\s+to RED/);
     expect(resume).toContain("superseding gate evidence");
     expect(resume).toContain("A gate is never set to `review`");
     expect(text("state.md")).toContain("## Task state");
     expect(text("core.md")).toContain("§Task state");
   });
 
-  it("names the sanctioned edits and the normalized hashes that keep status changes harmless", () => {
+  it("names the sanctioned edits and the shapeHash that keeps status changes harmless", () => {
     const state = text("state.md");
     const edits = section("state.md", "Evidence");
     expect(edits).toContain("### Sanctioned edits");
-    expect(edits).toContain('"norm": "status"');
+    expect(edits).toContain("shapeHash");
+    expect(text("stages/tasks.md")).toContain("shapeHash");
     expect(state).toContain("supersedes");
     for (const sanctioned of ["inline `## Test plan`", "review deferral", "ADR and waiver rows"]) {
       expect(`${sanctioned}:${edits.includes(sanctioned)}`).toBe(`${sanctioned}:true`);
