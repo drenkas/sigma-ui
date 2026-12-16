@@ -388,7 +388,7 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff0e7c8745 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab09862c230d35 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -168,6 +168,16 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -403,7 +403,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
 +  type WorkspaceInput,
 +} from "../sigma/workspace/workspaceModel";
 +import { readTeamSetup } from "../sigma/teams/teams";
-+import { installSddProtocolForSend, planSddSend } from "../sigma/sdd/send";
++import { installSddProtocolWatched, planSddSend, sddSetupUnchanged } from "../sigma/sdd/send";
 +import { withSigmaContext } from "../sigma/context";
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -416,12 +416,17 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1024,62 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1024,71 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
-+    const workspace = isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id);
-+    const loadingCapsules = pendingCapsuleLoad(environmentId, activeProject.id);
++    // Approval feedback goes to the approval as bare text and starts no turn: no Sigma context.
++    const carriesSigma = approvalFeedbackTarget === undefined;
++    const workspace =
++      carriesSigma && isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id);
++    const loadingCapsules = carriesSigma
++      ? pendingCapsuleLoad(environmentId, activeProject.id)
++      : undefined;
 +    let task: WorkspaceInput | undefined;
 +    if (workspace || loadingCapsules) {
 +      const before = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -453,33 +458,37 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
 +        return;
 +      }
 +    }
-+    const capsule = task
-+      ? {
-+          brief: workspaceBrief(
-+            task,
-+            Boolean(activeThread.worktreePath) ||
-+              sendEnvMode === "worktree" ||
-+              multipleModelSelections !== null,
-+          ),
-+          teamId: task.teamId,
-+        }
-+      : readCapsuleContext(
-+          environmentId,
-+          activeProject.id,
-+          threadIdForSend,
-+          (isServerThread
-+            ? activeThread.group
-+            : draftSendGroup(draftThread?.group, environmentId)) ?? null,
-+        );
++    const capsule = !carriesSigma
++      ? undefined
++      : task
++        ? {
++            brief: workspaceBrief(
++              task,
++              Boolean(activeThread.worktreePath) ||
++                sendEnvMode === "worktree" ||
++                multipleModelSelections !== null,
++            ),
++            teamId: task.teamId,
++          }
++        : readCapsuleContext(
++            environmentId,
++            activeProject.id,
++            threadIdForSend,
++            (isServerThread
++              ? activeThread.group
++              : draftSendGroup(draftThread?.group, environmentId)) ?? null,
++          );
 +    if (capsule && "error" in capsule) {
 +      setThreadError(threadIdForSend, capsule.error);
 +      return;
 +    }
-+    const setup = readTeamSetup(environmentId, activeProject.id, threadIdForSend, capsule?.teamId);
++    const readSetup = () =>
++      readTeamSetup(environmentId, activeProject.id, threadIdForSend, capsule?.teamId);
++    const setup = carriesSigma ? readSetup() : { brief: "", sdd: false };
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1102,25 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1111,28 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -497,6 +506,9 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
 +      workspaceProject: workspace,
 +      worktreeMode: sendEnvMode === "worktree",
 +      multipleModels: multipleModelSelections !== null,
++      projectIsScratch: activeProjectIsScratch,
++      attachments: composerAttachmentsSnapshot.length,
++      approvalFeedback: !carriesSigma,
 +    });
 +    if (sddSend.kind === "blocked") {
 +      setThreadError(threadIdForSend, sddSend.error);
@@ -505,17 +517,20 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1167,12 +1253,19 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1167,12 +1265,22 @@ export function useComposerSend(input: ComposerSendInput) {
      );
      const messageIdForSend = newMessageId();
      const messageCreatedAt = new Date().toISOString();
-+    const promptWithContext = withSigmaContext(
-+      messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-+      freshArm === undefined && multipleModelSelections === null ? input.previousMessages : [],
-+      setup.brief,
-+      capsule?.brief,
-+      setup.sdd,
-+    );
++    const promptWithContext = carriesSigma
++      ? withSigmaContext(
++          messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
++          freshArm === undefined && multipleModelSelections === null ? input.previousMessages : [],
++          setup.brief,
++          capsule?.brief,
++          setup.sdd,
++          composerAttachmentsSnapshot.length,
++        )
++      : messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
      const outgoingMessageText = formatOutgoingPrompt({
        provider: ctxSelectedProvider,
        model: ctxSelectedModel,
@@ -526,7 +541,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1281,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1296,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -535,16 +550,20 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1295,47 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1310,59 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
 +    // The message is valid; before anything is uploaded, declined or cleared, make sure the
 +    // lead can read the protocol it is told to read. A failure keeps the draft and stops here.
++    // The wait is watched from start to end: a model, runtime or permission change, an edit or
++    // an SDD setting changed meanwhile (auto-commit is part of the brief) makes this message
++    // stale, so it is not dispatched.
 +    if (sddSend.kind === "install") {
 +      const draftBeforeInstall = useComposerDraftStore
 +        .getState()
 +        .getComposerDraft(composerDraftTarget);
++      const setupBeforeInstall = setup;
 +      sendInFlightRef.current = true;
 +      const showsInstallWait = isCurrentRouteThread() && !sendQueuesBehindSetup;
 +      if (showsInstallWait) {
@@ -555,23 +574,31 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..8d5e76b3bdf929a475748e256f47a0ff
 +              : submissionIntent,
 +        });
 +      }
-+      const installError = await installSddProtocolForSend({
-+        environmentId,
-+        cwd: sddSend.cwd,
-+      }).finally(() => {
-+        sendInFlightRef.current = false;
++      let installed: Awaited<ReturnType<typeof installSddProtocolWatched>> | undefined;
++      try {
++        installed = await installSddProtocolWatched({
++          environmentId,
++          cwd: sddSend.cwd,
++          watch: () => watchComposerSendEdits(composerDraftTarget),
++          changed: () =>
++            (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true) ||
++            composerDraftContentChanged(
++              draftBeforeInstall,
++              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
++            ) ||
++            !sddSetupUnchanged(setupBeforeInstall, readSetup()),
++        });
++      } finally {
++        // A send that goes on keeps its claim on the composer through the checks below, so a
++        // second send cannot slip in between; every other end gives it back.
++        if (installed?.kind !== "ready") sendInFlightRef.current = false;
 +        if (showsInstallWait && isCurrentRouteThread()) resetLocalDispatch();
-+      });
-+      if (installError !== null) {
-+        setThreadError(threadIdForSend, installError);
++      }
++      if (installed.kind === "failed") {
++        setThreadError(threadIdForSend, installed.error);
 +        return;
 +      }
-+      if (
-+        composerDraftContentChanged(
-+          draftBeforeInstall,
-+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-+        )
-+      ) {
++      if (installed.kind === "changed") {
 +        setThreadError(
 +          threadIdForSend,
 +          m(msg("Draft changed while preparing this message. Review it and send again.")),

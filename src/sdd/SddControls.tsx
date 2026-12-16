@@ -55,12 +55,16 @@ const DEPTH_DESCRIPTIONS = {
 } as const;
 
 const STAGES = [
-  msg({ context: "SDD stage where the lead asks the user questions" })`Interview`,
-  msg({ context: "SDD stage" })`Spec`,
-  msg({ context: "SDD stage" })`Design`,
-  msg({ context: "SDD stage" })`Tasks`,
-  msg({ context: "SDD stage" })`Implement`,
-  msg({ context: "SDD stage" })`Verify`,
+  {
+    id: "interview",
+    label: msg({ context: "SDD stage where the lead asks the user questions" })`Interview`,
+  },
+  { id: "spec", label: msg({ context: "SDD stage" })`Spec` },
+  { id: "design", label: msg({ context: "SDD stage" })`Design` },
+  { id: "tasks", label: msg({ context: "SDD stage" })`Tasks` },
+  { id: "implement", label: msg({ context: "SDD stage" })`Implement` },
+  { id: "verify", label: msg({ context: "SDD stage" })`Verify` },
+  { id: "review", label: msg({ context: "SDD stage" })`Review` },
 ] as const;
 
 /** Language names stay in their own language so each reader can find theirs. */
@@ -83,7 +87,6 @@ export function OrchestrationModeControl(props: {
           <T>Mode</T>
         </span>
         <ToggleGroup
-          size="xs"
           variant="segmented"
           className="ms-auto"
           aria-labelledby={labelId}
@@ -95,7 +98,7 @@ export function OrchestrationModeControl(props: {
           }}
         >
           {ORCHESTRATION_MODES.map((mode) => (
-            <Toggle key={mode} value={mode} className="px-3">
+            <Toggle key={mode} value={mode}>
               {mode === "team" ? (
                 <NetworkIcon aria-hidden className="size-3.5" />
               ) : (
@@ -134,11 +137,11 @@ export function SddSettingsControl(props: {
         className="flex flex-wrap items-center gap-x-1 gap-y-1 rounded-xl bg-muted/60 px-2 py-1.5 text-xs"
       >
         {STAGES.map((stage, index) => (
-          <li key={index} className="flex items-center gap-1">
+          <li key={stage.id} className="flex items-center gap-1">
             {index > 0 ? (
               <ChevronRightIcon aria-hidden className="size-3 text-muted-foreground" />
             ) : null}
-            <span className="font-medium text-foreground">{messages(stage)}</span>
+            <span className="font-medium text-foreground">{messages(stage.label)}</span>
           </li>
         ))}
       </ol>
@@ -149,7 +152,6 @@ export function SddSettingsControl(props: {
             <T>Depth</T>
           </span>
           <ToggleGroup
-            size="xs"
             variant="segmented"
             className="ms-auto"
             aria-labelledby={depthLabelId}
@@ -178,7 +180,6 @@ export function SddSettingsControl(props: {
             <T>Document language</T>
           </span>
           <ToggleGroup
-            size="xs"
             variant="segmented"
             className="ms-auto"
             aria-labelledby={languageLabelId}
@@ -231,43 +232,45 @@ export function SddSettingsControl(props: {
         </p>
       </div>
 
-      <Collapsible className="border-t pt-2">
-        <CollapsibleTrigger className="group flex w-full items-center gap-1.5 rounded-md text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
-          <InfoIcon aria-hidden className="size-3.5" />
-          <span className="flex-1 text-start">
-            <T>What SDD adds to this project</T>
-          </span>
-          <ChevronRightIcon
-            aria-hidden
-            className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
-          />
-        </CollapsibleTrigger>
-        <CollapsiblePanel>
-          <ul className="flex list-disc flex-col gap-1 ps-5 pt-2 text-muted-foreground text-xs marker:text-muted-foreground/60">
-            <li>
-              <T>
-                The next regular message installs the protocol files in{" "}
-                <code className="font-mono text-foreground">.sigma/sdd/1/</code>.
-              </T>
-            </li>
-            <li>
-              <T>
-                Each feature keeps its spec, plan and tasks in{" "}
-                <code className="font-mono text-foreground">docs/features/&lt;slug&gt;/</code>.
-              </T>
-            </li>
-            <li>
-              <T>Checks between stages are run by the models and are advisory, not gates.</T>
-            </li>
-            <li>
-              <T>
-                A role without an assigned model is handed to a fresh delegate with no model
-                preference.
-              </T>
-            </li>
-          </ul>
-        </CollapsiblePanel>
-      </Collapsible>
+      <div className="border-t pt-2">
+        <Collapsible>
+          <CollapsibleTrigger className="group flex w-full items-center gap-1.5 rounded-md text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+            <InfoIcon aria-hidden className="size-3.5" />
+            <span className="flex-1 text-start">
+              <T>What SDD adds to this project</T>
+            </span>
+            <ChevronRightIcon
+              aria-hidden
+              className="size-3.5 shrink-0 transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+            />
+          </CollapsibleTrigger>
+          <CollapsiblePanel>
+            <ul className="flex list-disc flex-col gap-1 ps-5 pt-2 text-muted-foreground text-xs marker:text-muted-foreground/60">
+              <li>
+                <T>
+                  The next regular message installs the protocol files in{" "}
+                  <code className="font-mono text-foreground">.sigma/sdd/1/</code>.
+                </T>
+              </li>
+              <li>
+                <T>
+                  Each feature keeps its spec, plan and tasks in{" "}
+                  <code className="font-mono text-foreground">docs/features/&lt;slug&gt;/</code>.
+                </T>
+              </li>
+              <li>
+                <T>Gates between stages are checked by the models. Sigma does not enforce them.</T>
+              </li>
+              <li>
+                <T>
+                  A role without an assigned model is handed to a fresh delegate with no model
+                  preference.
+                </T>
+              </li>
+            </ul>
+          </CollapsiblePanel>
+        </Collapsible>
+      </div>
     </div>
   );
 }

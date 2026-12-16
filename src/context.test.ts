@@ -95,7 +95,7 @@ describe("SDD sends", () => {
     // A previous user message that carries only a reminder-shaped tail still gets the full setup.
     const reminderOnly: Message = {
       role: "user",
-      text: `Old${"\n\n"}${MARKER}\n${SDD_CONTEXT_REMINDER}\n</sigma_context>`,
+      text: `Old\n\n${MARKER}\n${SDD_CONTEXT_REMINDER}\n</sigma_context>`,
     };
     const { context } = splitSigmaContext(
       withSigmaContext("Go", [reminderOnly, reminderOnly], BRIEF, "C", true),
@@ -133,6 +133,41 @@ describe("SDD sends", () => {
     expect(withSigmaContext("  /model gpt", [], BRIEF, "C", true)).toBe("  /model gpt");
     const already = `Hi\n\n${MARKER}\nx\n</sigma_context>`;
     expect(withSigmaContext(already, [], BRIEF, "C", true)).toBe(already);
+  });
+
+  it("treats a leading path as a normal message, as T3 does", () => {
+    for (const text of [
+      "/src/a.ts needs review",
+      "  /src/a.ts needs review",
+      "/etc/hosts",
+      "/Users/me/app/main.ts",
+    ]) {
+      const sent = withSigmaContext(text, [], BRIEF, "C", true);
+      expect(sent, text).not.toBe(text);
+      expect(blocks(sent)).toBe(1);
+      expect(splitSigmaContext(sent).text).toBe(text);
+    }
+  });
+
+  it("still keeps what T3 itself runs as a command", () => {
+    for (const text of [
+      "/compact",
+      "/context all",
+      "/model gpt-5",
+      "/review\nthe diff",
+      "/a:b-c x",
+    ]) {
+      expect(withSigmaContext(text, [], BRIEF, "C", true), text).toBe(text);
+    }
+  });
+
+  it("sends the brief with a message that has attachments, even one that starts with a command", () => {
+    const sent = withSigmaContext("/compact", [], BRIEF, "C", true, 1);
+    expect(blocks(sent)).toBe(1);
+    expect(splitSigmaContext(sent).text).toBe("/compact");
+    expect(withSigmaContext("/compact", [], BRIEF, "C", true, 0)).toBe("/compact");
+    expect(withSigmaContext("/compact", [], BRIEF, "C", true)).toBe("/compact");
+    expect(withSigmaContext("/model gpt", [], BRIEF, undefined, true, 2)).toContain(BRIEF);
   });
 
   it("keeps a single removable block when the brief or capsule contains the tags", () => {
@@ -234,6 +269,27 @@ describe("non-SDD sends are unchanged", () => {
     expect(withSigmaContext("/compact", [], "Review team", "Brief")).toBe("/compact");
     const already = `Hi\n\n${MARKER}\nx\n</sigma_context>`;
     expect(withSigmaContext(already, [], "Review team", "Brief")).toBe(already);
+  });
+
+  it("keeps every leading slash word as typed for Team sends, paths and attachments included", () => {
+    for (const text of ["/src/a.ts needs review", "/etc/hosts", "/compact", "/model gpt"]) {
+      expect(withSigmaContext(text, [], "Review team", "Brief"), text).toBe(text);
+      expect(withSigmaContext(text, [], "Review team", "Brief", false, 2), text).toBe(text);
+    }
+    // An unmarked send with attachments is a Team send, whatever the attachments count says.
+    expect(withSigmaContext("/compact", [], "Review team", "Brief", false, 1)).toBe("/compact");
+  });
+
+  it("keeps a leading path as typed when detaching, as before", () => {
+    const history: Message[] = [
+      { role: "user", text: withSigmaContext("Build", [], BRIEF, "C", true) },
+    ];
+    expect(withSigmaContext("/src/a.ts needs review", history, "", undefined, true)).toBe(
+      "/src/a.ts needs review",
+    );
+    expect(withSigmaContext("/src/a.ts needs review", history, "", undefined)).toBe(
+      "/src/a.ts needs review",
+    );
   });
 
   it("ignores sdd when there is no context and when the previous setup was SDD", () => {

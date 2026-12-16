@@ -75,7 +75,7 @@ describe("buildSddBrief", () => {
     expect(brief).toContain('SDD "Spec flow"');
     expect(brief).toContain(".sigma/sdd/1/core.md");
     expect(brief).toContain("docs/features/<slug>/.sdd.json");
-    expect(brief).not.toContain("providerInstanceId\":");
+    expect(brief).not.toContain('providerInstanceId":');
     for (const roleId of SDD_ROLE_IDS) {
       expect(roleLine(brief, roleId)).toContain("DEGRADED");
     }
@@ -187,10 +187,7 @@ describe("buildSddBrief", () => {
 
   it("reflects the settings", () => {
     const off = buildSddBrief(
-      profileWith(
-        {},
-        { sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false } },
-      ),
+      profileWith({}, { sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false } }),
     );
     expect(off).toContain("depth: full");
     expect(off).toContain("in Ukrainian");
@@ -218,7 +215,52 @@ describe("buildSddBrief", () => {
         review: role([member({ id: "m8", instanceId: "claudeAgent", model: "opus", options: [] })]),
       }),
     );
-    expect(new TextEncoder().encode(brief).length).toBeLessThan(6 * 1024);
+    expect(new TextEncoder().encode(brief).length).toBeLessThan(6.5 * 1024);
+  });
+
+  it("keeps the lead off production code and tests and fresh delegates in the shared checkout", () => {
+    const brief = buildSddBrief(profileWith());
+    expect(brief).toContain("no production code and no tests");
+    expect(brief).toContain("All delegates are fresh and share this checkout");
+    expect(brief).toContain("exact paths it may change");
+    expect(brief).toContain("compare the dirty paths with the ledger");
+    expect(brief).toContain("verifies GREEN read-only and you record the evidence");
+    expect(brief).toContain("Classification: GOOD red");
+    expect(brief).toContain("Status: GREEN");
+  });
+
+  it("names the right stage guide for data and gate and asks which feature to resume", () => {
+    const brief = buildSddBrief(profileWith());
+    expect(brief).toContain("stage data is data-model.md, stage gate is refactor-gate.md");
+    expect(brief).toContain("every other stage id is <id>.md");
+    expect(brief).toContain("never guess a slug");
+  });
+
+  it("makes the setup authoritative and never carries commit permission across a change", () => {
+    const brief = buildSddBrief(profileWith());
+    expect(brief).toContain("record the change and reassess scope");
+    expect(brief).toContain("never carry old commit permission over a settings change");
+    expect(brief).toContain("never assume it");
+    expect(brief).toContain("Record each role's targets in .sdd.json roles as arrays");
+    expect(brief).toContain("{providerInstanceId, model, options}");
+  });
+
+  it("keeps spec review at every depth, the inline test plan quick-only and ADRs without quota", () => {
+    const quick = buildSddBrief(
+      profileWith({}, { sdd: { ...DEFAULT_SDD_SETTINGS, depth: "quick" } }),
+    );
+    expect(quick).toContain("spec, SAD and task reviews still run");
+    expect(quick).toContain("test plan inline in spec.md, only here");
+    const full = buildSddBrief(
+      profileWith({}, { sdd: { ...DEFAULT_SDD_SETTINGS, depth: "full" } }),
+    );
+    expect(full).toContain("every applicable stage");
+    expect(full).not.toContain("inline");
+    expect(full).toContain("test-plan.md");
+    expect(full).toContain("Spec, SAD and tasks are independently reviewed at every depth");
+    expect(full).toContain("ADRs have no quota");
+    expect(full).toContain("reviewer's written CONCUR");
+    expect(full).toContain("explicit user waiver in SAD §9");
   });
 
   it("collapses a multi-line name and label to one line and falls back when the name is blank", () => {
@@ -239,6 +281,11 @@ describe("SDD_CONTEXT_REMINDER", () => {
     expect(SDD_CONTEXT_REMINDER).toContain(".sigma/sdd/1/core.md");
     expect(SDD_CONTEXT_REMINDER).toContain("docs/features/<slug>/.sdd.json");
     expect(SDD_CONTEXT_REMINDER).toContain("latest SDD setup");
+    expect(SDD_CONTEXT_REMINDER).toContain("stage data = stages/data-model.md");
+    expect(SDD_CONTEXT_REMINDER).toContain("gate = stages/refactor-gate.md");
+    expect(SDD_CONTEXT_REMINDER).toContain("any other id = stages/<id>.md");
+    expect(SDD_CONTEXT_REMINDER).toContain("record the change");
+    expect(SDD_CONTEXT_REMINDER).toContain("permission for this feature and branch");
     expect(SDD_CONTEXT_REMINDER.length).toBeLessThan(700);
     expect(SDD_CONTEXT_REMINDER).not.toContain("\n");
   });

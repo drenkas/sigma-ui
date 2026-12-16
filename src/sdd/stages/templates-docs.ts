@@ -5,7 +5,7 @@ export const IDEA_BRIEF_TEMPLATE = md`
 status: Draft
 owner: "<idea owner>"
 updated_at: "<today YYYY-MM-DD>"
-depth: "<easy | medium | hard — resolved question ceiling>"
+depth: "<quick | standard | full — the depth setting>"
 ---
 
 # Idea brief — <slug>
@@ -56,7 +56,8 @@ Do not turn a predicted failure or an owner's confirmation into independent fact
 
 <!-- instruction: Chosen direction, observable intended result, major tradeoff, rejected
 credible alternatives and reasons. Distinguish owner-accepted decisions from proposals.
-Write Outcome: ready-for-specify | ready-for-roadmap | needs-evidence | reframe | stop.
+Write Outcome: ready-for-specify | needs-evidence | reframe | stop. (No roadmap outcome: a
+too-large idea is a reframe to its first deliverable slice.)
 Ready requires confirmed consequential choices and no blocking unknowns. No new scope by inference.
 Name the next action; a learning experiment may be the right result instead of implementation. -->
 
@@ -113,7 +114,7 @@ export const ARCHITECTURE_MAP_TEMPLATE = md`
 status: current
 mode: current            # current (brownfield scan) | greenfield-bootstrap (target foundation)
 updated_at: "<YYYY-MM-DD>"
-reflects_commit: "<git short sha this map reflects>"
+reflects_commit: "<short HEAD at the scan or last refresh; freshness test in the discovery stage>"
 # machine-readable keys — filled from findings; "" = unknown, NEVER guessed.
 # The gate stage's command detection reads test_cmd/lint_cmd right after an explicit user command.
 language: ""             # primary language/runtime, e.g. "go 1.22"
@@ -127,9 +128,10 @@ frontend: ""             # "" = no frontend; else the framework/kit, e.g. "react
 # Architecture map — <repo name>
 
 > The **current** architecture (what exists today), produced by discovery and read by
-> specify / design / data / red / green. Refresh when the repo drifts past
-> ¦reflects_commit¦. This is generated; a hand-maintained architecture document, if present,
-> is authoritative and reconciled below — not replaced.
+> specify / design / data / red / green. Refresh when the freshness test of the discovery
+> stage fails (a non-SDD path changed since ¦reflects_commit¦). This is generated; a
+> hand-maintained architecture document, if present, is authoritative and reconciled below —
+> not replaced.
 
 ## Stack
 
@@ -347,10 +349,9 @@ Tag each AC with its US-NN. Concurrent edge → add as AC-NNb, still in business
 
 ## 8. Open questions
 
-<!-- instruction: 2–4 open questions. Format: ¦- [ ] <question>? Default now: <X>. — owner: <name/role>, due: <date or stage trigger like "before tasks">¦. Every question has an owner + due — a lone «TBD» is an anti-pattern. -->
+<!-- instruction: ZERO or more open questions — list only what is really unresolved, never invent a question to fill the section. Format: ¦- [ ] <question>? Default now: <X>. — owner: <name/role>, due: <date or stage trigger like "before tasks">¦. Every question (including each TBD number from §6 and each Save-as-OQ) has an owner + due — a lone «TBD» is an anti-pattern. With none, delete the rows below and write exactly: None — no open questions. -->
 
 - [ ] <question>? Default now: <...>. — owner: <name/role>, due: <date or stage>
-- [ ] <question>? — owner: <name/role>, due: <date or stage>
 `;
 
 export const UX_FLOWS_TEMPLATE = md`

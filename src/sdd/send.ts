@@ -1,31 +1,12 @@
 /**
- * What the composer must settle before it dispatches a normal SDD message: which checkout the
- * thread runs in, and that the bundled SDD protocol is installed there. The composer calls
- * `planSddSend` right after it knows the message text and the team setup, and
- * `installSddProtocolForSend` after every other validation, just before anything is uploaded,
- * declined or cleared. Both resolve to a value; neither throws, so a failure can only stop the send
- * with the draft intact.
- *
- * Only a send that will carry the SDD brief is touched. Team and Off sends, provider commands such
- * as `/compact`, and text that already holds a `<sigma_context>` block get `{ kind: "none" }`.
- *
- * The cwd is never guessed. It is the thread's own worktree when it has one, otherwise the project
- * root of the thread's own environment; a case where neither is the checkout the turn will run in
- * is refused instead of falling back to the wrong folder:
- *
- * - several models: each would get its own worktree, and the lead is a single thread;
- * - a multi-folder task capsule: there is no single checkout to install into;
- * - a thread that is about to get a worktree (or waits for one to finish setting up): the folder
- *   does not exist yet, and the project root is not where the turn will run;
- * - a project, thread and send on different environments.
- *
- * Queued sends need nothing extra. A message queued behind a running turn, a steer or a restart
- * is installed for here, at send time, because the server runs it later in the same checkout; the
- * install is idempotent and never rewrites a differing file, so it is safe beside the running turn.
- *
- * This module imports nothing heavy at load time. The installer and the bundled protocol files are
- * imported on first use, so an app that never sends SDD never loads them.
+ * Settles where a normal SDD send runs and installs the bundled protocol there; neither step throws.
+ * The cwd is never guessed: the thread's worktree, else its own project root, else the send is
+ * blocked. The installer is imported on first use so apps that never send SDD never load it.
  */
+
+import { msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
 
 import { withSigmaContext } from "../context";
 
@@ -44,12 +25,18 @@ export function carriesSddContext(
   text: string,
   setup: SddSendSetup,
   capsuleBrief: string | undefined,
+  attachments = 0,
 ): boolean {
   return (
     setup.sdd &&
     setup.brief !== "" &&
-    withSigmaContext(text, [], setup.brief, capsuleBrief, true) !== text
+    withSigmaContext(text, [], setup.brief, capsuleBrief, true, attachments) !== text
   );
+}
+
+/** True when the SDD setup a send was built from is still the one the composer would build now. */
+export function sddSetupUnchanged(before: SddSendSetup, after: SddSendSetup): boolean {
+  return before.sdd === after.sdd && before.brief === after.brief;
 }
 
 export interface SddSendInput {
@@ -69,6 +56,12 @@ export interface SddSendInput {
   /** The send runs in a worktree mode: a new one, or one still being prepared. */
   readonly worktreeMode: boolean;
   readonly multipleModels: boolean;
+  /** The project is the "No project" scratch project, whose threads get a folder at first send. */
+  readonly projectIsScratch: boolean;
+  /** Images and files sent with the message. */
+  readonly attachments: number;
+  /** The text answers a pending approval as feedback instead of starting a turn. */
+  readonly approvalFeedback: boolean;
 }
 
 export type SddSendPlan =
@@ -81,7 +74,9 @@ function blocked(error: string): SddSendPlan {
 }
 
 export function planSddSend(input: SddSendInput): SddSendPlan {
-  if (!carriesSddContext(input.text, input.setup, input.capsuleBrief)) return { kind: "none" };
+  if (input.approvalFeedback) return { kind: "none" };
+  if (!carriesSddContext(input.text, input.setup, input.capsuleBrief, input.attachments))
+    return { kind: "none" };
   if (input.multipleModels)
     return blocked(
       "SDD runs as one lead thread, so it cannot start several models at once. " +
@@ -104,6 +99,12 @@ export function planSddSend(input: SddSendInput): SddSendPlan {
         "again. Your draft was kept.",
     );
   const worktree = input.worktreePath?.trim() ?? "";
+  if (input.projectIsScratch && worktree === "")
+    return blocked(
+      "SDD installs its protocol into the folder the thread runs in, and a No project chat only " +
+        "gets its own folder when the first message is sent, so there is nowhere to install it " +
+        "yet. Open a thread in a project, then use SDD. Your draft was kept.",
+    );
   if (input.worktreeMode && worktree === "")
     return blocked(
       "SDD installs its protocol into the folder the thread runs in, and this thread's worktree " +
@@ -136,7 +137,7 @@ export async function loadSddInstaller(): Promise<SddInstaller> {
 }
 
 function reasonOf(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : "Unknown error.";
+  return error instanceof Error && error.message ? error.message : m(msg("Unknown error."));
 }
 
 /**
@@ -161,4 +162,44 @@ export async function installSddProtocolForSend(
       `Your draft was kept. ${reasonOf(error)}`
     );
   }
+}
+
+/** What T3's `watchComposerSendEdits` reports when the wait it watched is over. */
+export type SddComposerEdits = "ready" | "edited" | "attachments-cancelled";
+
+export type SddInstallOutcome =
+  /** The protocol is in place and nothing the send was built from changed during the wait. */
+  | { readonly kind: "ready" }
+  /** The install failed; `error` is the message to show. */
+  | { readonly kind: "failed"; readonly error: string }
+  /** The install may have worked, but the send is stale and must not be dispatched. */
+  | { readonly kind: "changed" };
+
+/**
+ * `installSddProtocolForSend` under a watch that is always stopped, loading included. `changed`
+ * is asked after the install for what the watch cannot see: the draft, attachments and the SDD
+ * setup. An install error wins over `changed`, so the protocol's absence is always reported.
+ */
+export async function installSddProtocolWatched(
+  input: {
+    readonly environmentId: string;
+    readonly cwd: string;
+    readonly watch: () => () => SddComposerEdits;
+    readonly changed: () => boolean;
+  },
+  load: () => Promise<SddInstaller> = loadSddInstaller,
+): Promise<SddInstallOutcome> {
+  const stopWatching = input.watch();
+  let error: string | null;
+  let edits: SddComposerEdits;
+  try {
+    error = await installSddProtocolForSend(
+      { environmentId: input.environmentId, cwd: input.cwd },
+      load,
+    );
+  } finally {
+    edits = stopWatching();
+  }
+  if (error !== null) return { kind: "failed", error };
+  return edits !== "ready" || input.changed() ? { kind: "changed" } : { kind: "ready" };
 }
