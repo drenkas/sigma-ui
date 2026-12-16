@@ -1,3 +1,124 @@
+diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..31eb94fa7ef645f50c6b3d7ae642009e5ce0bcfa 100644
+--- a/apps/web/src/components/ChatView.browser.test.tsx
++++ b/apps/web/src/components/ChatView.browser.test.tsx
+@@ -13,8 +13,10 @@ import { AppRoot } from "~/AppRoot";
+ // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
+ // takes 6-11s; importing it here keeps that out of the test's timeout.
+ import "~/components/ChatView";
++import * as teams from "~/components/sigma/teams/teams";
+ import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+ import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { useAttachmentUploadStore } from "~/lib/attachmentUploadQueue";
+ import { useRightPanelStore } from "~/rightPanelStore";
+ import { getRouter } from "~/router";
+ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
+@@ -40,13 +42,16 @@ const PNG = Uint8Array.from(
+ );
+ 
+ /** Accepts every attachment upload without sending its bytes, until disposed. */
+-function acceptAttachmentUploads(): Disposable {
++function acceptAttachmentUploads(beforeVerify?: () => Promise<void>): Disposable {
+   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
+     Effect.succeed({ attachmentId: "upload-1", relativeUrl: "/upload", expiresAt: 0 }),
+   );
+   // Sending verifies each ready upload still exists on the server.
+   const verify = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+-    Effect.succeed({ relativeUrl: "/upload-1", expiresAt: 0 }),
++    Effect.gen(function* () {
++      if (beforeVerify) yield* Effect.promise(beforeVerify);
++      return { relativeUrl: "/upload-1", expiresAt: 0 };
++    }),
+   );
+   const status = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
+   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
+@@ -110,6 +115,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+   ...(await original()),
+   trackRpcRequestSent: () => {},
+ }));
++vi.mock(import("~/components/sigma/teams/teams"), { spy: true });
+ 
+ it("a new draft does not load its reserved thread before the server lists it", async () => {
+   using _environment = installFakeEnvironment([]);
+@@ -438,6 +444,77 @@ it("a draft opened with a pull request chip starts with the caret after the chip
+   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
+ });
+ 
++it.each([
++  { before: "Old team brief", after: "" },
++  { before: "", after: "New team brief" },
++  { before: "Old team brief", after: "Updated team brief" },
++])("keeps an attachment draft when its Team or Off setup changes before dispatch ($before → $after)", async ({
++  before,
++  after,
++}) => {
++  const thread = threadWithHistory("team-attachment-wait", 1);
++  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
++  using setup = vi.spyOn(teams, "readTeamSetup").mockReturnValue({ brief: before, sdd: false });
++  const verifying = Promise.withResolvers<void>();
++  const verified = Promise.withResolvers<void>();
++  using _uploads = acceptAttachmentUploads(() => {
++    verifying.resolve();
++    return verified.promise;
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
++  const editor = page.getByTestId("composer-editor");
++  await editor.click();
++  const clipboardData = new DataTransfer();
++  clipboardData.items.add(new File([PNG], "team-shot.png", { type: "image/png" }));
++  editor
++    .element()
++    .dispatchEvent(
++      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
++    );
++  const image = page.getByRole("img", { name: "team-shot.png" });
++  await expect.element(image).toBeVisible();
++  await vi.waitFor(() =>
++    expect(Object.values(useAttachmentUploadStore.getState().uploadsByImageId)).toContainEqual(
++      expect.objectContaining({ status: "ready", attachmentId: "upload-1" }),
++    ),
++  );
++  await insertText("Describe this image");
++  await userEvent.keyboard("{Enter}");
++  await verifying.promise;
++  setup.mockReturnValue({ brief: after, sdd: false });
++  verified.resolve();
++
++  await expect
++    .element(page.getByText("Draft changed while preparing this message. Review it and send again."))
++    .toBeVisible();
++  await expect.element(editor).toHaveTextContent("Describe this image");
++  await expect.element(image).toBeVisible();
++  const messages = () =>
++    dispatchedCommands().filter((command) => command.type === "message.dispatch");
++  expect(messages()).toEqual([]);
++
++  await editor.click();
++  await userEvent.keyboard("{Enter}");
++  await vi.waitFor(() => expect(messages()).toHaveLength(1));
++  const sent = messages()[0];
++  expect(sent?.attachments).toEqual([
++    expect.objectContaining({ type: "image", id: "upload-1" }),
++  ]);
++  expect(sent?.text).toContain("Describe this image");
++  if (before) expect(sent?.text).not.toContain(before);
++  if (after) expect(sent?.text).toContain(after);
++  else expect(sent?.text).not.toContain("<sigma_context>");
++});
++
+ it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
+   const thread = threadWithHistory("rejected-send", 1);
+   using _environment = installFakeEnvironment([thread], {
+
 diff --git a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
 index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..c8a6c1a12ff78c598abb4612380c26c7bcef7a06 100644
 --- a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
@@ -493,7 +614,7 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a2fb1063c 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3a2082f0a 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -1,4 +1,6 @@
@@ -556,7 +677,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1038,197 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1038,181 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
@@ -735,33 +856,55 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
 +    const refreshSigmaWorkspace = async () => {
 +      latestWorkspaceTask = await readWorkspaceContext(environmentId, activeProject);
 +    };
-+    const readSigmaSendError = () => {
-+      if (!guardSigmaTarget) return null;
-+      const targetError = readSigmaTargetError();
-+      if (targetError !== null) return targetError;
-+      const latestCapsule = readCapsule(latestWorkspaceTask);
-+      return capsuleSendUnchanged(
-+        { workspace, capsule },
-+        {
-+          workspace: isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id),
-+          capsule: latestCapsule,
-+        },
-+        !workspace && pendingCapsuleLoad(environmentId, activeProject.id) !== undefined,
-+      ) && sddSetupUnchanged(setup, readSetup(latestCapsule))
-+        ? null
-+        : m(msg("Draft changed while preparing this message. Review it and send again."));
-+    };
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1251,28 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1235,66 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
++    const sigmaText = messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
++    const renderSigmaPrompt = (team: typeof setup, capsuleBrief: string | undefined) =>
++      withSigmaContext(
++        sigmaText,
++        freshArm === undefined && multipleModelSelections === null ? input.previousMessages : [],
++        team.brief,
++        capsuleBrief,
++        team.sdd,
++        composerAttachmentsSnapshot.length,
++      );
++    const promptWithContext = carriesSigma ? renderSigmaPrompt(setup, capsule?.brief) : sigmaText;
++    const readSigmaSendError = () => {
++      if (!carriesSigma) return null;
++      const targetError = readSigmaTargetError();
++      if (targetError !== null) return targetError;
++      const latestCapsule = readCapsule(latestWorkspaceTask);
++      const capsuleUnchanged = capsuleSendUnchanged(
++        { workspace, capsule },
++        { workspace, capsule: latestCapsule },
++        guardSigmaTarget &&
++          !workspace &&
++          pendingCapsuleLoad(environmentId, activeProject.id) !== undefined,
++      );
++      // Check Team and Off even for chats without a capsule. A setup change that leaves
++      // the outgoing text identical (for example a bare provider command) is harmless.
++      const latestSetup = readSetup(latestCapsule);
++      return capsuleUnchanged &&
++        (sddSetupUnchanged(setup, latestSetup) ||
++          renderSigmaPrompt(latestSetup, capsule?.brief) === promptWithContext)
++        ? null
++        : m(msg("Draft changed while preparing this message. Review it and send again."));
++    };
++    const stopIfSigmaSendChanged = () => {
++      const error = readSigmaSendError();
++      if (error === null) return false;
++      setThreadError(threadIdForSend, error);
++      return true;
++    };
 +    // An SDD send installs its protocol in the checkout the turn runs in; where that is unknown
 +    // the send stops here, before any wait or side effect, with the draft untouched.
 +    const sddSend = planSddSend({
-+      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
++      text: sigmaText,
 +      setup,
 +      capsuleBrief: capsule?.brief,
 +      environmentId,
@@ -783,38 +926,23 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1055,6 +1293,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1315,7 @@ export function useComposerSend(input: ComposerSendInput) {
        }).finally(() => {
          sendInFlightRef.current = false;
        });
-+      if (stopIfSigmaTargetChanged()) return;
++      if (stopIfSigmaSendChanged()) return;
        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
          projectIsGitRepo = false;
        }
-@@ -1128,6 +1367,7 @@ export function useComposerSend(input: ComposerSendInput) {
-         sendInFlightRef.current = false;
+@@ -1129,6 +1390,7 @@ export function useComposerSend(input: ComposerSendInput) {
          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
        });
-+      if (stopIfSigmaTargetChanged()) return;
        if (layoutApproval.status === "cancelled") return;
++      if (stopIfSigmaSendChanged()) return;
        if (layoutApproval.status === "blocked") {
          setThreadError(threadIdForSend, layoutApproval.message);
-@@ -1167,12 +1407,22 @@ export function useComposerSend(input: ComposerSendInput) {
-     );
-     const messageIdForSend = newMessageId();
-     const messageCreatedAt = new Date().toISOString();
-+    const promptWithContext = carriesSigma
-+      ? withSigmaContext(
-+          messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-+          freshArm === undefined && multipleModelSelections === null ? input.previousMessages : [],
-+          setup.brief,
-+          capsule?.brief,
-+          setup.sdd,
-+          composerAttachmentsSnapshot.length,
-+        )
-+      : messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
-     const outgoingMessageText = formatOutgoingPrompt({
-       provider: ctxSelectedProvider,
+         return;
+@@ -1172,7 +1434,7 @@ export function useComposerSend(input: ComposerSendInput) {
        model: ctxSelectedModel,
        models: ctxSelectedProviderModels,
        effort: ctxSelectedPromptEffort,
@@ -823,7 +951,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1438,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1450,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -832,7 +960,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1452,63 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1464,67 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -891,12 +1019,16 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
 +        );
 +        return;
 +      }
++      if (stopIfSigmaSendChanged()) {
++        sendInFlightRef.current = false;
++        return;
++      }
 +    }
 +
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
-@@ -1247,11 +1554,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1247,11 +1570,13 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
@@ -912,7 +1044,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
        );
        setDockedDraftHeroThreadKey((currentThreadKey) =>
          currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1284,11 +1593,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1284,11 +1609,13 @@ export function useComposerSend(input: ComposerSendInput) {
          images: composerAttachmentsSnapshot,
          draftTarget: composerDraftTarget,
        });
@@ -928,11 +1060,11 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
          );
          setDockedDraftHeroThreadKey((currentThreadKey) =>
            currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1441,6 +1752,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1441,6 +1768,13 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
-+    if (stopIfSigmaTargetChanged()) {
++    if (stopIfSigmaSendChanged()) {
 +      sendInFlightRef.current = false;
 +      setDockedDraftHeroThreadKey((currentThreadKey) =>
 +        currentThreadKey === activeThreadKey ? null : currentThreadKey,
@@ -942,7 +1074,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
      if (sendQueuesBehindSetup) {
        setSetupQueueSendThreadKey(activeThreadKey);
      } else if (isCurrentRouteThread()) {
-@@ -1474,8 +1792,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1474,8 +1808,14 @@ export function useComposerSend(input: ComposerSendInput) {
          targets: multipleTargets,
          sendSnapshot,
          createdAt: messageCreatedAt,
@@ -958,21 +1090,24 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
          readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
          buildOutgoingMessageContext,
          isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
-@@ -1548,6 +1872,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1548,6 +1888,16 @@ export function useComposerSend(input: ComposerSendInput) {
      );
  
      let failure: AtomCommandResult<unknown, unknown> | null = null;
 +    let blockedBeforeDispatch = false;
-+    const sigmaDispatchFailure = () => {
++    const readSigmaDispatchError = () => {
 +      const error = readSigmaSendError();
-+      if (error === null) return null;
-+      blockedBeforeDispatch = true;
-+      return AsyncResult.failure(Cause.die(new Error(error)));
++      if (error !== null) blockedBeforeDispatch = true;
++      return error;
++    };
++    const sigmaDispatchFailure = () => {
++      const error = readSigmaDispatchError();
++      return error === null ? null : AsyncResult.failure(Cause.die(new Error(error)));
 +    };
  
      if (failure === null && isServerThread) {
        const settingsResult = await persistThreadSettingsForNextTurn({
-@@ -1582,6 +1913,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1582,11 +1932,13 @@ export function useComposerSend(input: ComposerSendInput) {
          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
            handleNewThreadInActiveProject)
          : null;
@@ -980,7 +1115,13 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
      if (failure === null && compactBeforeSend) {
        const compactResult = await startThreadTurn({
          environmentId,
-@@ -1604,6 +1936,15 @@ export function useComposerSend(input: ComposerSendInput) {
+         input: {
+           threadId: threadIdForSend,
++          readDispatchError: readSigmaDispatchError,
+           message: {
+             messageId: newMessageId(),
+             role: "user",
+@@ -1604,6 +1956,15 @@ export function useComposerSend(input: ComposerSendInput) {
        }
      }
  
@@ -996,7 +1137,15 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
      let backgroundDraftOpened = false;
      let turnStartSucceeded = false;
      if (failure === null && turnAttachmentsResult._tag === "Success") {
-@@ -1766,7 +2107,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1660,6 +2021,7 @@ export function useComposerSend(input: ComposerSendInput) {
+         environmentId,
+         input: {
+           threadId: threadIdForSend,
++          readDispatchError: readSigmaDispatchError,
+           message: {
+             messageId: messageIdForSend,
+             role: "user",
+@@ -1766,7 +2128,14 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      if (failure !== null) {
@@ -1012,8 +1161,9 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a
          const failureError = squashAtomCommandFailure(failure);
          restoreFailedDraftThread(
            draftId,
+
 diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
-index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..f35055da37c9269c50de6c6bd0204d998a5d1fc4 100644
+index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..88978f610eb349040b81c0f2ab4879b2cee6ac32 100644
 --- a/apps/web/src/components/chat/useMultipleModelSend.ts
 +++ b/apps/web/src/components/chat/useMultipleModelSend.ts
 @@ -100,6 +100,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
@@ -1050,6 +1200,15 @@ index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..f35055da37c9269c50de6c6bd0204d99
                // Context IDs survive draft restoration and attachment re-uploads.
                context?.records.map((record) => record.contextId) ?? [],
              ]),
+@@ -182,6 +186,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+                 environmentId,
+                 input: {
+                   threadId: targetThreadId,
++                  readDispatchError: readSendError,
+                   message: {
+                     messageId: newMessageId(),
+                     role: "user",
+
 diff --git a/apps/web/src/components/chat/useRestingComposerControlsLayout.ts b/apps/web/src/components/chat/useRestingComposerControlsLayout.ts
 index 882aa14b369af754e9dd2231332220442cd8e16d..ac52aba6ac10df01dd4f264015b2a4cb1bede221 100644
 --- a/apps/web/src/components/chat/useRestingComposerControlsLayout.ts
@@ -1165,3 +1324,151 @@ index dd666e58905de41960fb3ee9107812ed2865ae55..8dd2f1f25d653bd04e9b7b2fe39f6426
              ) : (
                <form
                  className="flex shrink-0 items-center gap-1"
+diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
+index f26c862191d1fe08946c3b6f58cf71e69cc83c8d..4ff11ddfe2e90b3bc51f7e544bfa21296d4deaec 100644
+--- a/packages/client-runtime/src/operations/commands.ts
++++ b/packages/client-runtime/src/operations/commands.ts
+@@ -47,6 +47,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
+ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+ import {
+   currentSession,
++  type EnvironmentRpcInput,
+   EnvironmentRpcUnavailableError,
+   getInitialServerConfig,
+   isLostTransportCause,
+@@ -233,6 +234,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
+   readonly bootstrap?: StartThreadBootstrap;
+   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
+   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
++  /** Revalidate after request preparation, immediately before the first dispatch. */
++  readonly readDispatchError?: () => string | null;
+   /** Start a new provider session; needs the server's `freshContext` capability. */
+   readonly freshContext?: boolean;
+   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+@@ -359,13 +362,21 @@ export function withCommandDispatch<A, E, R, D>(
+   });
+ }
+ 
+-const dispatch = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
++const dispatch = Effect.fnUntraced(function* (
++  command: OrchestrationV2Command,
++  readDispatchError?: () => string | null,
++) {
+   const observe = yield* CommandDispatchObserver;
+-  if (observe === undefined)
++  if (observe === undefined && readDispatchError === undefined)
+     return yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
+   const session = yield* currentSession();
+-  observe(session);
+-  return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
++  observe?.(session);
++  return yield* requestInSession(
++    session,
++    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
++    command,
++    readDispatchError,
++  );
+ });
+ 
+ // The socket can close after the server accepted the frame but before it answered.
+@@ -413,9 +424,10 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
+   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+   resend: boolean,
+   maxResends?: number,
++  readDispatchError?: () => string | null,
+ ) {
+   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+-  const attempt = dispatch(command).pipe(
++  const attempt = dispatch(command, readDispatchError).pipe(
+     Effect.timeoutOrElse({
+       duration: MESSAGE_DISPATCH_TIMEOUT,
+       orElse: () =>
+@@ -883,6 +895,17 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+   );
+   const resend = input.resendAfterSocketLoss ?? true;
+   const maxResends = input.resendUntilAnswered ? Infinity : undefined;
++  let dispatchAttempted = false;
++  const readDispatchError = input.readDispatchError;
++  // Once an attempt starts, a replacement socket must still resolve that same command.
++  const checkFirstDispatch = readDispatchError
++    ? () => {
++        if (dispatchAttempted) return null;
++        const error = readDispatchError();
++        if (error === null) dispatchAttempted = true;
++        return error;
++      }
++    : undefined;
+   const bootstrap = input.bootstrap?.createThread;
+   const existingThread = input.bootstrap?.existingThread;
+   const prepareWorktree = input.bootstrap?.prepareWorktree;
+@@ -917,7 +940,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+                 ? {}
+                 : { branch: bootstrap.branch }),
+             };
+-    const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
++    const launchInput = {
+       commandId,
+       creationSource: input.creationSource ?? "web",
+       threadId: input.threadId,
+@@ -936,7 +959,17 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+         ...(context ? { context } : {}),
+         attachments,
+       },
+-    });
++    } satisfies EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.launchThread>;
++    const launch = checkFirstDispatch
++      ? Effect.flatMap(currentSession(), (session) =>
++          requestInSession(
++            session,
++            ORCHESTRATION_V2_WS_METHODS.launchThread,
++            launchInput,
++            checkFirstDispatch,
++          ),
++        )
++      : request(ORCHESTRATION_V2_WS_METHODS.launchThread, launchInput);
+     return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+   }
+ 
+@@ -974,6 +1007,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+       },
+       resend,
+       maxResends,
++      checkFirstDispatch,
+     );
+   }
+ 
+@@ -1006,6 +1040,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+     },
+     resend,
+     maxResends,
++    checkFirstDispatch,
+   );
+ });
+ 
+
+diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
+index 04b000cb68d727b3f7f0237b7c8bff5d8354e61f..9e9936a21f01759b87d9aede52f245e1af49e5a3 100644
+--- a/packages/client-runtime/src/rpc/client.ts
++++ b/packages/client-runtime/src/rpc/client.ts
+@@ -234,6 +234,7 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
+     session: RpcSession,
+     tag: TTag,
+     input: EnvironmentRpcInput<TTag>,
++    readDispatchError?: () => string | null,
+   ) {
+     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+     yield* Effect.annotateCurrentSpan({
+@@ -250,6 +251,12 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
+       environmentLabel: supervisor.target.label,
+       method: tag,
+     });
+-    return yield* method(input).pipe(Effect.ensuring(completeObservation));
++    const send = readDispatchError
++      ? Effect.suspend(() => {
++          const error = readDispatchError();
++          return error === null ? method(input) : Effect.die(new Error(error));
++        })
++      : method(input);
++    return yield* send.pipe(Effect.ensuring(completeObservation));
+   },
+ );
