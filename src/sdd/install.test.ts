@@ -1,44 +1,16 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   SDD_READ_CONCURRENCY,
   SddInstallError,
   type SddFileRead,
   type SddFileRpc,
-  createEnvironmentSddFileRpc,
+  type SddFileTransport,
+  createSddFileRpc,
   ensureSddProtocol,
   serializeManifest,
   sha256Hex,
 } from "./install";
-
-const runtime = vi.hoisted(() => ({
-  readResult: null as unknown,
-  commandResult: null as unknown,
-  calls: [] as { kind: string; input: unknown }[],
-}));
-
-vi.mock("@t3tools/client-runtime/errors", () => ({
-  thrownErrorMessage: (error: unknown) => (error instanceof Error ? error.message : null),
-}));
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  executeAtomQuery: async (_registry: unknown, query: unknown) => {
-    runtime.calls.push({ kind: "read", input: query });
-    return runtime.readResult;
-  },
-  runAtomCommand: async (_registry: unknown, _command: unknown, input: unknown) => {
-    runtime.calls.push({ kind: "write", input });
-    return runtime.commandResult;
-  },
-  squashAtomCommandFailure: (result: { error: unknown }) => result.error,
-}));
-vi.mock("~/rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
-vi.mock("~/i18n/messages", () => ({ m: (message: unknown) => message }));
-vi.mock("~/state/projects", () => ({
-  projectEnvironment: {
-    readFile: (request: { input: unknown }) => request,
-    writeFile: {},
-  },
-}));
 
 const files = {
   "core.md": "# Core\nRules.\n",
@@ -64,9 +36,8 @@ interface MockOptions {
   readonly failWriteFrom?: number;
   /** Writes to these paths succeed but change nothing. */
   readonly dropWrites?: readonly string[];
-  readonly delayMs?: number;
-  /** Per-path read delay in ms, on top of `delayMs`. */
-  readonly delayFor?: (path: string) => number;
+  /** A read of `path` stays in flight until the returned promise settles. */
+  readonly hold?: (path: string) => Promise<void> | undefined;
   /** Runs as a read of `path` starts (`nth` counts that path's reads from 1); may change `disk`. */
   readonly onRead?: (path: string, nth: number, disk: Map<string, string>) => void;
 }
@@ -81,9 +52,9 @@ function mockFileSystem(options: MockOptions = {}) {
   let inFlight = 0;
   let maxInFlight = 0;
   let failFrom = options.failWriteFrom ?? Infinity;
-  const pause = (path = "") => {
-    const ms = (options.delayMs ?? 0) + (options.delayFor?.(path) ?? 0);
-    return ms ? new Promise((resolve) => setTimeout(resolve, ms)) : undefined;
+  const waiters = new Set<() => void>();
+  const changed = () => {
+    for (const check of waiters) check();
   };
   const rpc: SddFileRpc = {
     async readFile(workdir, path): Promise<SddFileRead> {
@@ -94,8 +65,9 @@ function mockFileSystem(options: MockOptions = {}) {
       readCounts.set(path, nth);
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
+      changed();
       try {
-        await pause(path);
+        await options.hold?.(path);
       } finally {
         inFlight -= 1;
       }
@@ -111,7 +83,6 @@ function mockFileSystem(options: MockOptions = {}) {
     },
     async writeFile(workdir, path, contents) {
       expect(workdir).toBe(cwd);
-      await pause();
       if (writes.length + 1 >= failFrom) throw new Error("EACCES: permission denied");
       writes.push(path);
       events.push(`write:${path}`);
@@ -124,11 +95,31 @@ function mockFileSystem(options: MockOptions = {}) {
     reads,
     writes,
     events,
+    inFlight: () => inFlight,
     maxInFlight: () => maxInFlight,
+    /** Resolves once `condition` holds, checked each time a read starts. */
+    until: (condition: () => boolean) =>
+      new Promise<void>((resolve) => {
+        const check = () => {
+          if (!condition()) return;
+          waiters.delete(check);
+          resolve();
+        };
+        waiters.add(check);
+        check();
+      }),
     heal: () => {
       failFrom = Infinity;
     },
   };
+}
+
+function gate() {
+  let open = () => {};
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
 }
 
 const ensure = (
@@ -243,12 +234,13 @@ describe("repeat sends", () => {
   });
 
   it("serializes concurrent sends so files are written once", async () => {
-    const fs = mockFileSystem({ delayMs: 1 });
-    const [first, second, third] = await Promise.all([
-      ensure(fs.rpc),
-      ensure(fs.rpc),
-      ensure(fs.rpc),
-    ]);
+    const hold = gate();
+    const fs = mockFileSystem({ hold: () => hold.promise });
+    const sends = Promise.all([ensure(fs.rpc), ensure(fs.rpc), ensure(fs.rpc)]);
+    await fs.until(() => fs.reads.length === 1);
+    expect(fs.reads).toEqual([manifestPath]);
+    hold.open();
+    const [first, second, third] = await sends;
     expect(first.status).toBe("installed");
     expect(second.status).toBe("unchanged");
     expect(third.status).toBe("unchanged");
@@ -374,18 +366,25 @@ describe("read concurrency", () => {
   });
 
   it("verifies a 50-file package with bounded parallel reads and no writes", async () => {
-    const fs = mockFileSystem({ initial: manyInstalled(), delayMs: 2 });
-    const result = await ensure(fs.rpc, { files: many });
+    const hold = gate();
+    const fs = mockFileSystem({
+      initial: manyInstalled(),
+      hold: (path) => (path === manifestPath ? undefined : hold.promise),
+    });
+    const run = ensure(fs.rpc, { files: many });
+    await fs.until(() => fs.inFlight() === SDD_READ_CONCURRENCY);
+    expect(fs.inFlight()).toBe(SDD_READ_CONCURRENCY);
+    hold.open();
+    const result = await run;
     expect(result.status).toBe("unchanged");
     expect(fs.reads).toHaveLength(51);
     expect(new Set(fs.reads).size).toBe(51);
     expect(fs.writes).toEqual([]);
-    expect(fs.maxInFlight()).toBeGreaterThan(1);
-    expect(fs.maxInFlight()).toBeLessThanOrEqual(SDD_READ_CONCURRENCY);
+    expect(fs.maxInFlight()).toBe(SDD_READ_CONCURRENCY);
   });
 
   it("reads the whole package before the first write and keeps the manifest last", async () => {
-    const fs = mockFileSystem({ delayMs: 1 });
+    const fs = mockFileSystem();
     const result = await ensure(fs.rpc, { files: many });
     expect(result.status).toBe("installed");
     const firstWrite = fs.events.findIndex((event) => event.startsWith("write:"));
@@ -398,27 +397,40 @@ describe("read concurrency", () => {
   });
 
   it("reports the first problem in bundle order, whichever read finishes first", async () => {
+    const slow = gate();
     const fs = mockFileSystem({
       initial: {
         ...manyInstalled(),
         [manyPath("f03")]: "edited early",
         [manyPath("f40")]: "edited late",
       },
-      delayFor: (path) => (path === manyPath("f03") ? 25 : 0),
+      hold: (path) => (path === manyPath("f03") ? slow.promise : undefined),
     });
     fs.disk.delete(manyPath("f10"));
-    const error = await failure(ensure(fs.rpc, { files: many }));
+    const run = failure(ensure(fs.rpc, { files: many }));
+    await fs.until(() => fs.reads.includes(manyPath("f49")));
+    expect(fs.reads).toContain(manyPath("f40"));
+    slow.open();
+    const error = await run;
     expect(error.code).toBe("tampered");
     expect(error.path).toBe(manyPath("f03"));
     expect(fs.writes).toEqual([]);
   });
 
   it("stops starting reads once one fails, and writes nothing", async () => {
-    const fs = mockFileSystem({ unreadable: [manyPath("f00")], delayMs: 1 });
-    const error = await failure(ensure(fs.rpc, { files: many }));
+    const hold = gate();
+    const fs = mockFileSystem({
+      unreadable: [manyPath("f00")],
+      hold: (path) =>
+        path === manifestPath || path === manyPath("f00") ? undefined : hold.promise,
+    });
+    const run = failure(ensure(fs.rpc, { files: many }));
+    await fs.until(() => fs.reads.length === 1 + SDD_READ_CONCURRENCY);
+    hold.open();
+    const error = await run;
     expect(error.code).toBe("read-failed");
     expect(error.path).toBe(manyPath("f00"));
-    expect(fs.reads.length).toBeLessThanOrEqual(1 + SDD_READ_CONCURRENCY);
+    expect(fs.reads).toHaveLength(1 + SDD_READ_CONCURRENCY);
     expect(fs.writes).toEqual([]);
   });
 });
@@ -626,60 +638,75 @@ describe("unsafe bundles", () => {
   });
 });
 
-describe("environment file RPC", () => {
-  it("reads like the capsules do and maps the result", async () => {
-    runtime.calls.length = 0;
-    const rpc = createEnvironmentSddFileRpc("env-9" as never);
+describe("file RPC adapter", () => {
+  type ReadOutcome = Awaited<ReturnType<SddFileTransport["read"]>>;
+  type WriteOutcome = Awaited<ReturnType<SddFileTransport["write"]>>;
 
-    runtime.readResult = { _tag: "Success", value: { exists: false } };
-    expect(await rpc.readFile("/work/x", `${dir}/core.md`)).toEqual({ exists: false });
-    expect(runtime.calls[0]).toEqual({
-      kind: "read",
-      input: {
-        environmentId: "env-9",
-        input: { cwd: "/work/x", relativePath: `${dir}/core.md`, allowMissing: true },
+  function scripted() {
+    const requests: { kind: "read" | "write"; input: unknown }[] = [];
+    const next: { read: ReadOutcome; write: WriteOutcome } = {
+      read: { ok: true, value: { exists: false, contents: "", truncated: false } },
+      write: { ok: true, value: {} },
+    };
+    const rpc = createSddFileRpc({
+      read: async (input) => {
+        requests.push({ kind: "read", input });
+        return next.read;
+      },
+      write: async (input) => {
+        requests.push({ kind: "write", input });
+        return next.write;
       },
     });
+    return { rpc, requests, next };
+  }
 
-    runtime.readResult = {
-      _tag: "Success",
-      value: { exists: true, contents: "a", truncated: false },
-    };
+  it("reads the exact cwd and path and maps the result and failures", async () => {
+    const { rpc, requests, next } = scripted();
+    expect(await rpc.readFile("/work/x", `${dir}/core.md`)).toEqual({ exists: false });
+    expect(requests).toEqual([
+      {
+        kind: "read",
+        input: { cwd: "/work/x", relativePath: `${dir}/core.md`, allowMissing: true },
+      },
+    ]);
+
+    next.read = { ok: true, value: { exists: true, contents: "a", truncated: false } };
     expect(await rpc.readFile("/work/x", "p")).toEqual({
       exists: true,
       contents: "a",
       writable: true,
     });
-    runtime.readResult = {
-      _tag: "Success",
-      value: { exists: true, contents: "a", truncated: true },
-    };
+    next.read = { ok: true, value: { contents: "a", truncated: false } };
+    expect(await rpc.readFile("/work/x", "p")).toMatchObject({ exists: true, writable: true });
+
+    next.read = { ok: true, value: { exists: true, contents: "a", truncated: true } };
     expect(await rpc.readFile("/work/x", "p")).toMatchObject({ writable: false });
-    runtime.readResult = {
-      _tag: "Success",
+    next.read = {
+      ok: true,
       value: { exists: true, contents: "a", truncated: false, readOnly: true },
     };
     expect(await rpc.readFile("/work/x", "p")).toMatchObject({ writable: false });
 
-    runtime.readResult = { _tag: "Failure", error: new Error("boom") };
+    next.read = { ok: false, message: "boom" };
     await expect(rpc.readFile("/work/x", "p")).rejects.toThrow("boom");
+    next.read = { ok: false, message: null };
+    await expect(rpc.readFile("/work/x", "p")).rejects.toThrow("Request failed.");
   });
 
-  it("writes the exact cwd and path and surfaces failures", async () => {
-    runtime.calls.length = 0;
-    const rpc = createEnvironmentSddFileRpc("env-9" as never);
-
-    runtime.commandResult = { _tag: "Success", value: {} };
+  it("writes the exact cwd, path and contents and surfaces failures", async () => {
+    const { rpc, requests, next } = scripted();
     await rpc.writeFile("/work/x", `${dir}/core.md`, "text");
-    expect(runtime.calls[0]).toEqual({
-      kind: "write",
-      input: {
-        environmentId: "env-9",
+    expect(requests).toEqual([
+      {
+        kind: "write",
         input: { cwd: "/work/x", relativePath: `${dir}/core.md`, contents: "text" },
       },
-    });
+    ]);
 
-    runtime.commandResult = { _tag: "Failure", error: new Error("denied") };
+    next.write = { ok: false, message: "denied" };
     await expect(rpc.writeFile("/work/x", "p", "t")).rejects.toThrow("denied");
+    next.write = { ok: false, message: null };
+    await expect(rpc.writeFile("/work/x", "p", "t")).rejects.toThrow("Request failed.");
   });
 });

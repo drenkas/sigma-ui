@@ -1,32 +1,14 @@
 /**
- * Installs the bundled SDD protocol into the checkout a thread runs in, before an SDD message is
- * sent. Call `ensureSddProtocol` first and send only after it resolves; it throws an
- * `SddInstallError` with an actionable message when the checkout cannot be trusted.
- *
- * Layout, relative to the thread's checkout `cwd`:
- *
- *   .sigma/sdd/<version>/core.md, stages/*.md, templates/*, ...   the bundled files, verbatim
- *   .sigma/sdd/<version>/manifest.json                            SHA-256 of every file, written last
- *
- * The manifest is the commit marker and is written only after every file has been read back.
- * A repeat send reads the manifest and every file once, a few at a time, and writes nothing. The
- * whole bundle is read before any write. A file that is missing (an interrupted install, or a
- * deleted file) is written again, after one more read of that path right before the write; a file
- * that exists with other bytes is never replaced: the call fails closed and names it, so a user's
- * edits are not lost. Files in the folder that the bundle does not list are left alone and ignored.
- *
- * Bump the protocol version whenever bundled content changes: a manifest that does not match the
- * bundle is refused rather than upgraded in place, and a new version installs beside the old one.
- *
- * Only paths under `.sigma/sdd/<version>/` are ever read or written. No Git or config operations
- * happen here. A link that leaves the checkout is refused, but one that stays inside it is
- * followed, so a read or write through it reaches its target. The module has no runtime imports,
- * so it also runs under any test runner; the environment's file RPC is reached through
- * `SddFileRpc`, built by `createEnvironmentSddFileRpc` from the same atoms the task capsules use.
+ * Installs the bundled SDD protocol into a thread's checkout; send only after `ensureSddProtocol`
+ * resolves, since it throws `SddInstallError` when the checkout cannot be trusted. Only
+ * `.sigma/sdd/<version>/` is read or written: the whole bundle is read first, a missing file is
+ * written, a differing one is never replaced, and the manifest is written last.
  */
 
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
+// A manifest that does not match the bundle is refused, so bump this whenever bundled content changes.
 export const SDD_PROTOCOL_VERSION = "1";
 export const SDD_ROOT = ".sigma/sdd";
 export const SDD_MANIFEST_FILE = "manifest.json";
@@ -70,28 +52,32 @@ export interface SddInstallResult {
   readonly written: readonly string[];
 }
 
-export type SddInstallErrorCode =
-  | "invalid-cwd"
-  | "invalid-files"
-  | "unsafe-path"
-  | "read-failed"
-  | "not-writable"
-  | "tampered"
-  | "manifest-invalid"
-  | "write-failed"
-  | "verify-failed";
+const SddInstallErrorCode = Schema.Literals([
+  "invalid-cwd",
+  "invalid-files",
+  "unsafe-path",
+  "read-failed",
+  "not-writable",
+  "tampered",
+  "manifest-invalid",
+  "write-failed",
+  "verify-failed",
+]);
+export type SddInstallErrorCode = typeof SddInstallErrorCode.Type;
 
-export class SddInstallError extends Error {
-  readonly code: SddInstallErrorCode;
-  /** Checkout-relative path the error is about, when there is one. */
-  readonly path: string | null;
+export class SddInstallError extends Schema.TaggedError<SddInstallError>()("SddInstallError", {
+  code: SddInstallErrorCode,
+  message: Schema.String,
+  /** Checkout-relative path the error is about, or null. */
+  path: Schema.NullOr(Schema.String),
+}) {}
 
-  constructor(code: SddInstallErrorCode, message: string, path: string | null = null) {
-    super(message);
-    this.name = "SddInstallError";
-    this.code = code;
-    this.path = path;
-  }
+function installError(
+  code: SddInstallErrorCode,
+  message: string,
+  path: string | null = null,
+): SddInstallError {
+  return new SddInstallError({ code, message, path });
 }
 
 /** Most file reads in flight at once; each read is a round trip to the environment. */
@@ -102,9 +88,7 @@ const MAX_PATH_LENGTH = 200;
 const MAX_FILE_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
 
-// ---------------------------------------------------------------------------------------------
-// SHA-256. crypto.subtle needs a secure context, which a remote HTTP environment may not have.
-
+// Hand-rolled SHA-256: crypto.subtle needs a secure context, which a remote HTTP environment may lack.
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -177,15 +161,12 @@ export function sha256Hex(text: string): string {
   return Array.from(h, (word) => word.toString(16).padStart(8, "0")).join("");
 }
 
-// ---------------------------------------------------------------------------------------------
-// Validation
-
 // A conservative file name alphabet: no spaces, backslashes, drive letters, `~`, or NTFS stream
 // and 8.3 tricks, and no leading dot, so `.git`, `.env` and similar names can never match.
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 
 function unsafeKey(key: string, why: string): never {
-  throw new SddInstallError(
+  throw installError(
     "unsafe-path",
     `Refusing to install the SDD protocol: bundled file name ${JSON.stringify(key)} ${why}. ` +
       "This is a bug in the app bundle; reinstall or update Sigma UI.",
@@ -208,7 +189,7 @@ function checkRelativeKey(key: string): void {
 function normalizeBundle(files: Readonly<Record<string, string>>): ReadonlyMap<string, string> {
   const keys = Object.keys(files).toSorted();
   if (keys.length === 0 || keys.length > MAX_FILES)
-    throw new SddInstallError(
+    throw installError(
       "invalid-files",
       `The bundled SDD protocol has ${keys.length} files; expected between 1 and ${MAX_FILES}.`,
     );
@@ -224,14 +205,14 @@ function normalizeBundle(files: Readonly<Record<string, string>>): ReadonlyMap<s
     folded.add(lower);
     const contents = files[key];
     if (typeof contents !== "string" || contents.includes("\0"))
-      throw new SddInstallError(
+      throw installError(
         "invalid-files",
         `Bundled SDD file ${JSON.stringify(key)} must be non-binary text.`,
         key,
       );
     // The RPC strips a BOM on read, so a bundled one could never verify.
     if (contents.startsWith("﻿") || encoder.encode(contents).length > MAX_FILE_BYTES)
-      throw new SddInstallError(
+      throw installError(
         "invalid-files",
         `Bundled SDD file ${JSON.stringify(key)} starts with a BOM or is larger than 1 MiB.`,
         key,
@@ -247,7 +228,7 @@ function normalizeBundle(files: Readonly<Record<string, string>>): ReadonlyMap<s
 
 function checkVersion(version: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(version) || version.includes(".."))
-    throw new SddInstallError(
+    throw installError(
       "invalid-files",
       `SDD protocol version ${JSON.stringify(version)} is not a safe folder name.`,
     );
@@ -255,15 +236,12 @@ function checkVersion(version: string): void {
 
 function checkCwd(cwd: string): void {
   if (typeof cwd !== "string" || cwd.trim() === "" || cwd.includes("\0"))
-    throw new SddInstallError(
+    throw installError(
       "invalid-cwd",
       "The thread has no checkout folder, so the SDD protocol cannot be installed. " +
         "Open the thread in a project or worktree and try again.",
     );
 }
-
-// ---------------------------------------------------------------------------------------------
-// Install
 
 /** The manifest text for a bundle: sorted keys, two-space JSON, trailing newline. */
 export function serializeManifest(
@@ -292,13 +270,10 @@ export interface EnsureSddProtocolInput {
 }
 
 /**
- * Makes the checkout hold exactly the bundled protocol, or throws `SddInstallError`. Safe to call
- * before every SDD send: when everything already verifies it performs reads only. Calls for one
- * environment, checkout and version are serialized in this client.
- *
- * Residual race: the file RPC has no create-exclusive write and no compare-and-swap. Every missing
- * path is read again right before it is written, but a file another process creates or edits in
- * the instant between that read and the write is replaced. The next send detects any difference.
+ * Makes the checkout hold exactly the bundled protocol, or throws `SddInstallError`; reads only
+ * when everything verifies. Calls per environment, checkout and version are serialized. The file
+ * RPC has no create-exclusive write, so a file created between the pre-write read and the write is
+ * replaced; the next send detects any difference.
  */
 export function ensureSddProtocol(input: EnsureSddProtocolInput): Promise<SddInstallResult> {
   const version = input.version ?? SDD_PROTOCOL_VERSION;
@@ -331,7 +306,7 @@ async function readFile(rpc: SddFileRpc, cwd: string, path: string): Promise<Sdd
   try {
     return await rpc.readFile(cwd, path);
   } catch (error) {
-    throw new SddInstallError(
+    throw installError(
       "read-failed",
       `Could not read ${path} in this checkout (${reason(error)}). ` +
         "Check that the folder exists, is readable and is not blocked by a file or broken link at " +
@@ -345,7 +320,7 @@ async function writeFile(rpc: SddFileRpc, cwd: string, path: string, contents: s
   try {
     await rpc.writeFile(cwd, path, contents);
   } catch (error) {
-    throw new SddInstallError(
+    throw installError(
       "write-failed",
       `Could not write ${path} (${reason(error)}). The install is incomplete and is finished on ` +
         "the next send; if it keeps failing, check the folder's permissions.",
@@ -361,8 +336,9 @@ function resetAdvice(directory: string): string {
   );
 }
 
+// A link that stays inside the checkout is followed; only one that leaves it is refused.
 function notWritable(directory: string, path: string): SddInstallError {
-  return new SddInstallError(
+  return installError(
     "not-writable",
     `${path} is a link that leaves this checkout, or is too large to verify. ` +
       resetAdvice(directory),
@@ -375,7 +351,7 @@ function judgeFile(file: SddFileRead, directory: string, path: string, expected:
   if (!file.exists) return false;
   if (!file.writable) throw notWritable(directory, path);
   if (file.contents !== expected)
-    throw new SddInstallError(
+    throw installError(
       "tampered",
       `${path} differs from the bundled protocol file, so Sigma will not overwrite it. ` +
         resetAdvice(directory),
@@ -394,7 +370,7 @@ function judgeManifest(
   if (!file.exists) return false;
   if (!file.writable) throw notWritable(directory, path);
   if (file.contents !== expected)
-    throw new SddInstallError(
+    throw installError(
       "manifest-invalid",
       `${path} does not match the SDD protocol bundled with this app (it was edited, or ` +
         `written by another version). ${resetAdvice(directory)}`,
@@ -445,7 +421,7 @@ async function readAndJudge(
     if (failure) throw failure;
     const exact = judgeFile(reads[index]!, directory, item.path, item.contents);
     if (!exact && requirePresent)
-      throw new SddInstallError(
+      throw installError(
         "verify-failed",
         `${item.path} was written but cannot be read back. The install is incomplete; send again.`,
         item.path,
@@ -500,7 +476,7 @@ async function install(input: EnsureSddProtocolInput, version: string): Promise<
     }
     const confirmed = await readFile(rpc, cwd, manifestPath);
     if (!confirmed.exists || confirmed.contents !== manifestSource)
-      throw new SddInstallError(
+      throw installError(
         "verify-failed",
         `${manifestPath} was written but does not read back the same. Send again.`,
         manifestPath,
@@ -519,8 +495,53 @@ async function install(input: EnsureSddProtocolInput, version: string): Promise<
   };
 }
 
-// ---------------------------------------------------------------------------------------------
-// The environment file RPC, the same atoms and options the task capsules use.
+export type SddRpcOutcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly message: string | null };
+
+export interface SddRpcReadValue {
+  readonly exists?: boolean | undefined;
+  readonly contents: string;
+  readonly truncated: boolean;
+  readonly readOnly?: boolean | undefined;
+}
+
+/** The two project file calls, already bound to one environment. */
+export interface SddFileTransport {
+  readonly read: (input: {
+    readonly cwd: string;
+    readonly relativePath: string;
+    readonly allowMissing: true;
+  }) => Promise<SddRpcOutcome<SddRpcReadValue>>;
+  readonly write: (input: {
+    readonly cwd: string;
+    readonly relativePath: string;
+    readonly contents: string;
+  }) => Promise<SddRpcOutcome<unknown>>;
+}
+
+function unwrap<T>(outcome: SddRpcOutcome<T>): T {
+  if (!outcome.ok) throw new Error(outcome.message ?? "Request failed.");
+  return outcome.value;
+}
+
+/** Maps transport outcomes to `SddFileRpc`: a read is writable only when whole and not a foreign link. */
+export function createSddFileRpc(transport: SddFileTransport): SddFileRpc {
+  return {
+    async readFile(cwd, relativePath) {
+      const value = unwrap(await transport.read({ cwd, relativePath, allowMissing: true }));
+      if (value.exists === false) return { exists: false };
+      return {
+        exists: true,
+        contents: value.contents,
+        writable: !value.truncated && value.readOnly !== true,
+      };
+    },
+    async writeFile(cwd, relativePath, contents) {
+      unwrap(await transport.write({ cwd, relativePath, contents }));
+    },
+  };
+}
 
 let runtime: Promise<{
   readonly executeAtomQuery: typeof import("@t3tools/client-runtime/state/runtime").executeAtomQuery;
@@ -557,40 +578,35 @@ function loadRuntime() {
 
 /** File RPC for one environment, with the same read and write calls `capsules.ts` makes. */
 export function createEnvironmentSddFileRpc(environmentId: EnvironmentId): SddFileRpc {
-  return {
-    async readFile(cwd, relativePath) {
+  return createSddFileRpc({
+    async read(input) {
       const app = await loadRuntime();
       const result = await app.executeAtomQuery(
         app.appAtomRegistry,
-        app.projectEnvironment.readFile({
-          environmentId,
-          input: { cwd, relativePath, allowMissing: true },
-        }),
+        app.projectEnvironment.readFile({ environmentId, input }),
         { label: "Read SDD protocol", refresh: true, reportFailure: false, reportDefect: false },
       );
       if (result._tag === "Failure")
-        throw new Error(
-          app.thrownErrorMessage(app.squashAtomCommandFailure(result), app.m) ?? "Request failed.",
-        );
-      if (result.value.exists === false) return { exists: false };
-      return {
-        exists: true,
-        contents: result.value.contents,
-        writable: !result.value.truncated && result.value.readOnly !== true,
-      };
+        return {
+          ok: false,
+          message: app.thrownErrorMessage(app.squashAtomCommandFailure(result), app.m),
+        };
+      return { ok: true, value: result.value };
     },
-    async writeFile(cwd, relativePath, contents) {
+    async write(input) {
       const app = await loadRuntime();
       const result = await app.runAtomCommand(
         app.appAtomRegistry,
         app.projectEnvironment.writeFile,
-        { environmentId, input: { cwd, relativePath, contents } },
+        { environmentId, input },
         { label: "Install SDD protocol", reportFailure: false },
       );
       if (result._tag === "Failure")
-        throw new Error(
-          app.thrownErrorMessage(app.squashAtomCommandFailure(result), app.m) ?? "Request failed.",
-        );
+        return {
+          ok: false,
+          message: app.thrownErrorMessage(app.squashAtomCommandFailure(result), app.m),
+        };
+      return { ok: true, value: result.value };
     },
-  };
+  });
 }
