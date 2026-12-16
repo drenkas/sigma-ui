@@ -44,7 +44,8 @@ export const TRACKER_TEMPLATE = md`
 # Tracker — <slug>
 
 > Status of every task in the epic. The **lead** updates **Status** and **Step** after every
-> delegate report (and commits them with the task), so this table shows where the run is right now.
+> delegate report (refreshing the tasks gate evidence in the same write, and committing them with the
+> task), so this table shows where the run is right now.
 > Status: ¦todo¦ · ¦in_progress¦ · ¦blocked¦ · ¦review¦ · ¦done¦.
 > Step: ¦SELECT¦ · ¦RED¦ · ¦GREEN¦ · ¦REFACTOR¦ · ¦GATE¦ · ¦REVIEW¦ · ¦COMMIT¦ (¦—¦ before the task starts).
 > A ¦blocked¦ row carries its reason in Step, e.g. ¦GATE — lint red after 3 retries¦.
@@ -69,7 +70,7 @@ layer: "migration|domain|infra|app|ports|ui|tests|wiring|docs"
 deps: []                # task ids that must finish first
 blocks: []              # task ids waiting on this one — the inverse of ¦deps¦ (markdown only)
 acs: ["AC-01"]          # spec §5 acceptance criteria this task satisfies
-files_hint: ["path/or/dir/the/task/touches"]
+files_hint: ["path/or/dir/the/task/touches"]   # planning hint + writer fence; evidence records the files that actually changed
 owner: "<owner / TBD lead>"
 estimate: "S"           # S/M/L or hours — how long the work takes
 context_budget: "S"     # what the task costs the executing agent to hold (markdown only).
@@ -197,19 +198,14 @@ them here. -->
 >
 > — ¦spec.md §5, AC-01, verbatim¦ · full text: [spec.md](../spec.md)
 
-## Test package
-
-<!-- instruction: the repo-relative test package(s) from the test plan's coverage table for this
-task's ACs (file or directory), with the level. RED confirms or corrects it. -->
-
-- ¦<path/to/test/package>¦ — <level> — covers AC-01
-
 ## Checklist
 
 <!-- instruction: atomic, ordered steps for the executing agent — the concrete change, scoped to
 ≤1 day / one reviewable commit. Each step names the file or dir it touches (consistent with
 ¦files_hint¦). Migration task: promote the staged up + down pair, then apply and revert. Ports task:
-handler + its dto + errors. Keep it within one layer where possible. -->
+handler + its dto + errors. Keep it within one layer where possible. The tests are not a step here:
+QA writes them first, and the test package is assigned by the test plan (stage 12, after the tasks)
+and recorded at RED in ¦.sdd.json¦ — a task document carries no test package. -->
 
 - [ ] <step — ¦path/to/file¦>
 - [ ] <step — ¦path/to/file¦>
@@ -227,7 +223,7 @@ error branches. Behaviour is observable, not «handle gracefully». -->
 ## Definition of Done
 
 <!-- instruction: testable bullets, then the gate. e.g.: -->
-- [ ] <unit/integration test for this task passes> (in the test package above, written first by QA)
+- [ ] <unit/integration test for this task passes> (in the test package the plan assigns, written first by QA)
 - [ ] <staged migration is promoted to the live migrations tree, then applies and reverts cleanly> (migration tasks)
 - [ ] <handler returns the spec'd outcome for AC-01> (ports tasks)
 - [ ] every Hard Rule inlined above still holds
@@ -256,8 +252,9 @@ export const TASKS_JSON_TEMPLATE = md`
 export const TEST_PLAN_TEMPLATE = md`
 <!-- Template for the test-plan stage. -->
 <!-- Standard / full depth: write to docs/features/<slug>/test-plan.md (this whole file). -->
-<!-- Quick depth (or XS/S): paste only the "## AC coverage" + "## Edge cases / error paths" blocks -->
+<!-- Quick depth ONLY (¦depth: quick¦, any size): paste only the "## AC coverage" + "## Edge cases / error paths" blocks -->
 <!--       inline into spec.md under a ¦## Test plan¦ heading — no frontmatter, no separate file. -->
+<!-- XS/S features at standard or full depth still get this whole file. -->
 <!-- The plan is written BEFORE tests exist; the red stage reads the AC→test map and writes the -->
 <!-- failing tests against it. Stay STACK-AGNOSTIC: name test LEVELS and test PACKAGES (paths), never a -->
 <!-- runner / broker / load tool. The real commands are detected against the repo, not fixed here. -->
@@ -351,38 +348,47 @@ export const REVIEW_TEMPLATE = md`
 ---
 verdict: pending          # PASS | CHANGES REQUESTED | pending
 reviewed_at: "<YYYY-MM-DD>"
-base: "<merge-base sha, or «working tree (commits off)»>"
+base: "<branch.base sha from .sdd.json — the whole diff is taken from here, also on the default branch>"
 head: "<HEAD sha>"
+diff_fingerprint: "<hash of ¦git diff <base>¦ + each untracked path and its hash>"
+reviewer: { providerInstanceId: "<id>", model: "<model>", options: {} }   # fresh context: yes
+stage1_open: 0            # must be 0 for PASS
 ---
 
 # Review — <slug> — <YYYY-MM-DD>
 
 ## Scope
 
-<!-- instruction: written BEFORE the first question. Diff stat, the commit list (¦git log --grep SDD-Task¦)
-or, when commits are off, the exact path list from the gate evidence. Reviewer role, model as
-configured, fresh context: yes. -->
+<!-- instruction: written BEFORE the first question. The whole diff from ¦branch.base¦ — committed,
+staged and unstaged tracked changes (¦git diff <base>¦) plus every untracked file — with its stat, the
+commit list (¦git log <base>..HEAD --grep SDD-Task¦) and, when commits are off, the exact path list from
+the gate evidence (actual changed files). Name the foreignDirty paths that are out of scope. Reviewer
+role, model as configured, fresh context: yes, did not write any of the code or tests. -->
 
-- Diff: <files changed, insertions, deletions>
+- Diff: <files changed, insertions, deletions, untracked files>
 - Commits / evidence: <short shas with SDD-Task trailers, or evidence ids E<n>>
+- Out of scope (foreignDirty, not SDD's): <paths, or none>
 
 ## Findings
 
 <!-- instruction: appended one by one as each is resolved. Cited only (file:line). Format:
 - **[stage-N] headline** — file:line; AC: id|n/a; problem; suggested.
-  Resolution: Fix now (task T<n>) | Defer (spec §8 row: owner, due) | Not an issue (why). -->
+  Resolution, stage-1: Fix now (task T<n>) → closed only when a fresh re-review no longer reports it
+  (or the reviewer withdraws it in writing). Stage-1 findings are never deferred, accepted or dismissed.
+  Resolution, stage-2: Fix now (task T<n>) | Defer (spec §8 row: owner, due) | Accept (user-decision, why). -->
 
 - <none yet>
 
 ## AC trace (end to end)
 
 <!-- instruction: ONE ROW PER spec §5 AC — not only the ACs the diff claims. Story → ≥1 AC → §6 flow →
-data model → contract → task → test package + test → commit (SDD-AC trailer) or gate evidence →
-result. UI ACs add ux flow → screens state. A broken chain is a stage-1 finding. -->
+data model → contract → task → test package + test (the evidence acTrace names the AC id) → commit
+(SDD-AC trailer) or gate evidence → result. UI ACs add ux flow → screens state. A chain that cannot
+be ✓ is a stage-1 finding. -->
 
 | AC | Story | Flow (§6 / ux) | Contract / data | Task | Test package · test | Commit / evidence | Result |
 |---|---|---|---|---|---|---|---|
-| AC-01 | US-01 | <flow> | <op / table> | T3 | ¦<path>¦ · <test name> | ¦<sha>¦ / E<n> | ✓ / ✗ / deferred (<owner, due>) |
+| AC-01 | US-01 | <flow> | <op / table> | T3 | ¦<path>¦ · <test name> | ¦<sha>¦ / E<n> | ✓ / ✗ |
 
 ## Gate evidence summary
 
@@ -390,7 +396,8 @@ result. UI ACs add ux flow → screens state. A broken chain is a stage-1 findin
 
 ## Verdict
 
-**<PASS | CHANGES REQUESTED>** — <one line why>. No unresolved stage-1 finding: <yes/no>.
+**<PASS | CHANGES REQUESTED>** — <one line why>. Open stage-1 findings: <0 for PASS>. Stage-2
+findings fixed / deferred / accepted: <n / n / n>.
 `;
 
 export const CHANGELOG_TEMPLATE = md`
@@ -465,7 +472,7 @@ export const STATE_TEMPLATE = md`
   "title": "<feature title>",
   "createdAt": "<ISO-8601 timestamp>",
   "updatedAt": "<ISO-8601 timestamp>",
-  "settings": { "depth": "standard", "artifactLanguage": "en", "autoCommit": false },
+  "settings": { "depth": "standard", "artifactLanguage": "en", "autoCommit": true },
   "size": null,
   "surfaces": [],
   "stage": "discovery",
@@ -508,16 +515,18 @@ export const STATE_TEMPLATE = md`
   },
   "evidence": [],
   "waivers": [],
-  "branch": { "name": null, "consent": null },
+  "branch": { "name": null, "base": null, "consent": null },
+  "foreignDirty": {},
+  "ownedWrites": {},
   "roles": {
-    "analyst": null,
-    "architect": null,
-    "planner": null,
-    "research": null,
-    "workers": null,
-    "ui": null,
-    "qa": null,
-    "review": null
+    "analyst": [],
+    "architect": [],
+    "planner": [],
+    "research": [],
+    "workers": [],
+    "ui": [],
+    "qa": [],
+    "review": []
   },
   "commands": { "unit": null, "integration": null, "lint": null, "vet": null, "build": null },
   "tasks": {}
