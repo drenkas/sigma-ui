@@ -1,0 +1,361 @@
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+
+import type { Browser } from "@e2e-dev/web";
+import { expect, type Screen } from "e2e";
+
+import { environmentId, runPromise, test, WEB } from "./t3.ts";
+
+// The eight SDD roles in the order the 4x2 grid shows them, with the delegate_task role each one
+// is briefed as (src/sdd/profile.ts).
+const ROLES = [
+  { label: "Analyst", id: "analyst", task: "general" },
+  { label: "Architect", id: "architect", task: "general" },
+  { label: "Planner", id: "planner", task: "general" },
+  { label: "Research", id: "research", task: "research" },
+  { label: "Workers", id: "workers", task: "implementation" },
+  { label: "UI", id: "ui", task: "design" },
+  { label: "QA", id: "qa", task: "test" },
+  { label: "Review", id: "review", task: "review" },
+] as const;
+
+// One distinctive sentence per kind of sent context. Each message carries at most one of them.
+const SDD_BRIEF = "you are the lead of a spec-driven development workflow";
+const TEAM_BRIEF = "Lead rules, set by the user: you only orchestrate and plan";
+const CLEARED = "Stop using the previous Sigma team and capsule for this thread.";
+
+type StoredRole = {
+  readonly members: ReadonlyArray<{ readonly label: string }>;
+  readonly instructions: string;
+};
+type StoredProfile = {
+  readonly name: string;
+  readonly sdd?: {
+    readonly depth: string;
+    readonly artifactLanguage: string;
+    readonly autoCommit: boolean;
+  };
+  readonly roles: Readonly<Record<string, StoredRole>>;
+};
+
+/** What the scenario reads from the disposable project's `.sigma/sdd/1` folder. */
+async function readProtocol(project: string) {
+  const directory = `${project}/.sigma/sdd/1`;
+  const [core, manifestSource, coreInfo, manifestInfo] = await Promise.all([
+    readFile(`${directory}/core.md`, "utf8"),
+    readFile(`${directory}/manifest.json`, "utf8"),
+    stat(`${directory}/core.md`),
+    stat(`${directory}/manifest.json`),
+  ]);
+  const manifest = JSON.parse(manifestSource) as {
+    readonly version: string;
+    readonly files: Readonly<Record<string, string>>;
+  };
+  return {
+    core,
+    manifestSource,
+    manifest,
+    coreModified: coreInfo.mtimeMs,
+    manifestModified: manifestInfo.mtimeMs,
+  };
+}
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
+
+/**
+ * The Orchestration control and the sent-context blocks of one thread, by role, label and text
+ * only. Everything that depends on how the integrated panel names things lives here.
+ */
+function studio(screen: Screen, browser: Browser, baseUrl: string, project: string) {
+  const panel = screen.getByRole("dialog");
+  // Off, the control says so; on, it names the active preset (the integration may say SDD or Team).
+  const trigger = screen.getByLabel(/^(?:Team delegation off|(?:Team|SDD): .+)$/);
+  const master = screen.getByLabel(/^Use (?:a team|orchestration)\b/);
+  const autoCommit = screen.getByRole("switch", /Auto-commit/);
+  const role = (label: string) => panel.getByRole("button", new RegExp(`^${label}\\s*\\d*$`));
+  const choice = (group: string, label: string, pressed?: boolean) =>
+    screen
+      .getByRole("group", group)
+      .getByRole("button", label, pressed === undefined ? {} : { pressed });
+  // A sent message folds its context into a <details>, counted whether it is open or not.
+  const blocks = (needle: string | RegExp) =>
+    browser.locator("details").filter({ hasText: needle });
+
+  const open = async (options?: { timeout?: number }) => {
+    await trigger.tap(options);
+    await master.waitFor();
+  };
+  const close = async () => {
+    await browser.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+  };
+  const mode = async (label: "Team" | "SDD") => {
+    await choice("Mode", label).tap();
+    await expect(choice("Mode", label, true)).toHaveCount(1);
+  };
+  const send = async (text: string) => {
+    const composer = screen.getByTestId("composer-editor");
+    await composer.fill(text);
+    await composer.press("Enter");
+    await screen.getByText(text, { exact: true }).waitFor();
+  };
+
+  const expectFourByTwo = async () => {
+    const boxes = [];
+    for (const { label } of ROLES) {
+      const box = await role(label).boundingBox();
+      if (!box) throw new Error(`The ${label} role has no box`);
+      boxes.push(box);
+    }
+    const rows = [boxes.slice(0, 4), boxes.slice(4)] as const;
+    for (const row of rows) {
+      row.forEach((box, index) => {
+        expect(Math.abs(box.y - row[0]!.y), "roles in a row share a top").toBeLessThan(3);
+        if (index > 0) expect(box.x, "roles run left to right").toBeGreaterThan(row[index - 1]!.x);
+      });
+    }
+    expect(rows[1][0]!.y, "the second row sits below the first").toBeGreaterThan(
+      rows[0][0]!.y + rows[0][0]!.height / 2,
+    );
+    rows[0].forEach((box, index) =>
+      expect(Math.abs(box.x - rows[1][index]!.x), "columns line up").toBeLessThan(3),
+    );
+  };
+
+  /** Picks the first model the open picker offers that the row does not show yet. */
+  const pickOtherModel = async () => {
+    const picker = screen.getByLabel("Model", { exact: true });
+    const current = (await picker.textContent()) ?? "";
+    await picker.tap();
+    for (const option of await screen.getByRole("option").all()) {
+      const label = ((await option.textContent()) ?? "").trim();
+      if (label && !current.includes(label)) {
+        await option.tap();
+        await expect(picker).toContainText(label);
+        return label;
+      }
+    }
+    throw new Error(`The picker offers no model other than ${current}`);
+  };
+
+  // Presets live in one localStorage entry per environment, the same key Team presets use.
+  const savedProfile = async (name: string) => {
+    const key = `sigma:teams:v1:${await runPromise(environmentId(baseUrl))}`;
+    const raw = await browser.evaluate<string | null>(
+      `window.localStorage.getItem(${JSON.stringify(key)})`,
+    );
+    const store = raw === null ? null : (JSON.parse(raw) as { profiles: StoredProfile[] });
+    return store?.profiles.find((profile) => profile.name === name) ?? null;
+  };
+
+  /** The protocol once the message that installs it has gone out, checked against its manifest. */
+  const installed = async () => {
+    const present = () =>
+      readProtocol(project).then(
+        () => true,
+        () => false,
+      );
+    await expect.poll(present, { timeout: 15_000 }).toBe(true);
+    const files = await readProtocol(project);
+    expect(files.manifest.version).toBe("1");
+    expect(Object.keys(files.manifest.files)).toContain("core.md");
+    expect(files.core.length).toBeGreaterThan(0);
+    const digest = createHash("sha256").update(files.core).digest("hex");
+    expect(files.manifest.files).toEqual(expect.objectContaining({ "core.md": digest }));
+    return files;
+  };
+
+  return {
+    trigger,
+    master,
+    autoCommit,
+    role,
+    choice,
+    blocks,
+    open,
+    close,
+    mode,
+    send,
+    expectFourByTwo,
+    pickOtherModel,
+    savedProfile,
+    installed,
+  };
+}
+
+test(
+  "A new SDD preset keeps its roles and settings and installs the protocol with the first message",
+  WEB,
+  async ({ t3, app, screen, browser }) => {
+    const project = await t3.project("sdd-studio");
+    const thread = await t3.thread({ project, title: "Settings page", messages: ["Hello"] });
+    const ui = studio(screen, browser, app.baseUrl ?? "", project);
+    await t3.open(thread);
+
+    // A new preset made in SDD mode is an SDD preset: eight roles, none of them needs a model.
+    await ui.open({ timeout: 120_000 });
+    await ui.master.tap();
+    await ui.mode("SDD");
+    await screen.getByRole("button", "New preset").tap();
+    await expect(ui.choice("Mode", "SDD", true)).toHaveCount(1);
+    await screen.getByLabel("Rename preset").tap();
+    await screen.getByLabel("Preset name").fill("SDD Studio");
+    await screen.getByLabel("Finish renaming").tap();
+    for (const { label } of ROLES) await ui.role(label).waitFor();
+    await ui.expectFourByTwo();
+    await ui.role("Analyst").tap();
+    await screen.getByLabel("Instructions for Analyst").waitFor();
+
+    await ui.choice("Depth", "Full").tap();
+    await ui.choice("Document language", "Українська").tap();
+    await ui.autoCommit.tap();
+    await expect(ui.choice("Depth", "Full", true)).toHaveCount(1);
+    await expect(ui.choice("Document language", "Українська", true)).toHaveCount(1);
+    await expect(ui.autoCommit).toBeChecked({ checked: false });
+    await app.screenshot("sdd-settings");
+    await ui.close();
+
+    // Nothing is assigned yet, and a regular message still carries the whole SDD brief.
+    await screen.getByLabel(/^(?:Team|SDD): SDD Studio$/).waitFor();
+    await ui.send("Draft the settings spec");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    for (const needle of [
+      'SDD "SDD Studio":',
+      "Only the SDD setup and task below apply.",
+      "depth: full (",
+      "write docs/features artifacts in Ukrainian",
+      "autoCommit is OFF: never stage or commit",
+      "SDD reminder: you are still the sole lead",
+      /(?:NO MODEL ASSIGNED|OFF): DEGRADED/,
+      ...ROLES.map(({ id, task }) => `- ${id} [role "${task}"]`),
+    ]) {
+      await expect(ui.blocks(needle), String(needle)).toHaveCount(1);
+    }
+    await screen.getByText("Sigma context", { exact: true }).tap();
+    await app.screenshot("sdd-context");
+    const first = await ui.installed();
+
+    // A model and instructions for one role, saved under the same storage key.
+    await ui.open();
+    await ui.role("Research").tap();
+    await screen.getByRole("button", "Add model").tap();
+    const model = await ui.pickOtherModel();
+    await screen.getByLabel("Instructions for Research").fill("Cite file:line evidence.");
+    await expect
+      .poll(() => ui.savedProfile("SDD Studio"))
+      .toMatchObject({
+        sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false },
+        roles: {
+          research: {
+            instructions: "Cite file:line evidence.",
+            members: [{ label: expect.stringContaining(model) }],
+          },
+        },
+      });
+    await ui.close();
+
+    await browser.reload();
+    await ui.open({ timeout: 120_000 });
+    await expect(ui.choice("Mode", "SDD", true)).toHaveCount(1);
+    await expect(ui.choice("Depth", "Full", true)).toHaveCount(1);
+    await expect(ui.choice("Document language", "Українська", true)).toHaveCount(1);
+    await expect(ui.autoCommit).toBeChecked({ checked: false });
+    await ui.role("Research").tap();
+    await expect(screen.getByLabel("Model", { exact: true })).toContainText(model);
+    await expect(screen.getByLabel("Instructions for Research")).toHaveValue(
+      "Cite file:line evidence.",
+    );
+    await ui.close();
+
+    // Another message repeats the brief with the new role and finds the protocol already there.
+    await ui.send("Write the plan");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
+    await expect(ui.blocks("depth: full (")).toHaveCount(2);
+    await expect(ui.blocks("Targets (pick one per task):")).toHaveCount(1);
+    await expect(ui.blocks('{"providerInstanceId":')).toHaveCount(1);
+    await expect(
+      ui.blocks("Instructions (pass verbatim to this role's delegates): Cite file:line evidence."),
+    ).toHaveCount(1);
+    const second = await ui.installed();
+    expect(second.core).toBe(first.core);
+    expect(second.manifestSource).toBe(first.manifestSource);
+    expect(second.coreModified).toBe(first.coreModified);
+    expect(second.manifestModified).toBe(first.manifestModified);
+  },
+);
+
+test(
+  "Switching SDD off or to Team keeps the three kinds of context apart",
+  WEB,
+  async ({ t3, app, screen, browser }) => {
+    const project = await t3.project("sdd-separation");
+    const thread = await t3.thread({ project, title: "Separation", messages: ["Hello"] });
+    const ui = studio(screen, browser, app.baseUrl ?? "", project);
+    await t3.open(thread);
+
+    // Team first: it must not install the SDD protocol or mention SDD.
+    await ui.open({ timeout: 120_000 });
+    await ui.master.tap();
+    await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.close();
+    await ui.send("Plan with the team");
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
+    expect(await exists(`${project}/.sigma/sdd`)).toBe(false);
+
+    // The same preset in SDD mode: the SDD brief, with its defaults, and no Team text.
+    await ui.open();
+    await ui.mode("SDD");
+    await ui.close();
+    await ui.send("Write the spec");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(SDD_BRIEF).filter({ hasText: TEAM_BRIEF })).toHaveCount(0);
+    for (const needle of [
+      "depth: standard (",
+      "write docs/features artifacts in English",
+      "autoCommit is ON: ask the user once per feature and branch",
+    ]) {
+      await expect(ui.blocks(needle), needle).toHaveCount(1);
+    }
+    const installed = await ui.installed();
+
+    // Off: the lead is told to stop, and nothing is written.
+    await ui.open();
+    await ui.master.tap();
+    await ui.close();
+    await ui.send("Just a question");
+    await expect(ui.blocks(CLEARED)).toHaveCount(1);
+    await expect(ui.blocks(CLEARED).filter({ hasText: SDD_BRIEF })).toHaveCount(0);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
+
+    // On again: whichever mode the control remembers, SDD is chosen and its brief is sent whole.
+    await ui.open();
+    await ui.master.tap();
+    if ((await ui.choice("Mode", "SDD", true).count()) === 0) await ui.mode("SDD");
+    await app.screenshot("sdd-after-off");
+    await ui.close();
+    await ui.send("Plan the tasks");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
+
+    // Back to Team: the Team brief returns on its own, and no block mixes the two.
+    await ui.open();
+    await ui.mode("Team");
+    await ui.close();
+    await ui.send("Back to the team");
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(2);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
+    await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: SDD_BRIEF })).toHaveCount(0);
+    await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: "SDD reminder" })).toHaveCount(0);
+
+    const final = await ui.installed();
+    expect(final.core).toBe(installed.core);
+    expect(final.manifestSource).toBe(installed.manifestSource);
+    expect(final.coreModified).toBe(installed.coreModified);
+    expect(final.manifestModified).toBe(installed.manifestModified);
+  },
+);
