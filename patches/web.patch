@@ -511,6 +511,94 @@ index 271e84671c9a300975af65a7fb211d2d9f26c31d..96df5f2930cf4f20dce5c5008a170748
                </div>
              )}
            </div>
+diff --git a/apps/web/src/components/chat/chatViewSend.test.ts b/apps/web/src/components/chat/chatViewSend.test.ts
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/components/chat/chatViewSend.test.ts
+@@ -0,0 +1,58 @@
++import { type ThreadId } from "@t3tools/contracts";
++import { DispatchRejectedBeforeRpcError } from "@t3tools/client-runtime/errors";
++import * as Cause from "effect/Cause";
++import { AsyncResult } from "effect/reactivity";
++import { expect, it, vi } from "vite-plus/test";
++import { toastManager } from "../ui/toast";
++import { startFanoutThread } from "./chatViewSend";
++
++it("can retry the same fanout target after its first dispatch was locally rejected", async () => {
++  using toast = vi.spyOn(toastManager, "add").mockReturnValue("failure");
++  const uncertainSubmissions = new Map<string, ThreadId>();
++  const openThread = vi.fn();
++  const start = vi
++    .fn<Parameters<typeof startFanoutThread>[0]["start"]>()
++    .mockResolvedValueOnce(
++      AsyncResult.failure(Cause.die(new DispatchRejectedBeforeRpcError("Team setup changed."))),
++    )
++    .mockResolvedValueOnce(AsyncResult.success(undefined));
++  const target = {
++    retryKey: "same target and prompt",
++    model: "test",
++    uncertainSubmissions,
++    start,
++    openThread,
++  };
++
++  expect(await startFanoutThread(target)).toBe(false);
++  expect(uncertainSubmissions.size).toBe(0);
++  expect(toast.mock.calls[0]?.[0]).toMatchObject({ description: "Team setup changed." });
++  expect(toast.mock.calls[0]?.[0]).not.toHaveProperty("actionProps");
++  expect(toast.mock.calls[0]?.[0]).not.toHaveProperty("data.secondaryActionProps");
++
++  expect(await startFanoutThread(target)).toBe(true);
++  expect(start).toHaveBeenCalledTimes(2);
++});
++
++it("retains a fanout target after a dispatch with an unknown outcome", async () => {
++  using toast = vi.spyOn(toastManager, "add").mockReturnValue("failure");
++  const uncertainSubmissions = new Map<string, ThreadId>();
++  const start = vi
++    .fn<Parameters<typeof startFanoutThread>[0]["start"]>()
++    .mockResolvedValue(AsyncResult.failure(Cause.die(new Error("Socket lost."))));
++  const target = {
++    retryKey: "same target and prompt",
++    model: "test",
++    uncertainSubmissions,
++    start,
++    openThread: vi.fn(),
++  };
++
++  expect(await startFanoutThread(target)).toBe(false);
++  expect(uncertainSubmissions.get(target.retryKey)).toBe(start.mock.calls[0]?.[0]);
++  expect(toast.mock.calls[0]?.[0]).toHaveProperty("actionProps.onClick");
++  expect(toast.mock.calls[0]?.[0]).toHaveProperty("data.secondaryActionProps.onClick");
++
++  expect(await startFanoutThread(target)).toBe(false);
++  expect(start).toHaveBeenCalledTimes(1);
++});
+diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/components/chat/chatViewSend.ts
+--- a/apps/web/src/components/chat/chatViewSend.ts
++++ b/apps/web/src/components/chat/chatViewSend.ts
+@@ -7,6 +7,7 @@
+   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+ } from "@t3tools/contracts";
+ import {
++  DispatchRejectedBeforeRpcError,
+   wasBootstrapThreadDeleted,
+   wasBootstrapThreadNotCreated,
+ } from "@t3tools/client-runtime/errors";
+@@ -116,7 +117,11 @@ export async function startFanoutThread(input: {
+     const result = await input.start(targetThreadId);
+     if (result._tag === "Failure") {
+       const error = squashAtomCommandFailure(result);
+-      if (wasBootstrapThreadDeleted(error) || wasBootstrapThreadNotCreated(error)) {
++      if (
++        error instanceof DispatchRejectedBeforeRpcError ||
++        wasBootstrapThreadDeleted(error) ||
++        wasBootstrapThreadNotCreated(error)
++      ) {
+         requestMayHaveStarted = false;
+       }
+       throw error;
+ 
 diff --git a/apps/web/src/components/chat/composerPromptHistory.test.ts b/apps/web/src/components/chat/composerPromptHistory.test.ts
 index 899b9491c41a3e9449187c2a18fcbaa27c02c7e1..a717828437a10de7c17fd6d01ad87d4fa9dc8c07 100644
 --- a/apps/web/src/components/chat/composerPromptHistory.test.ts
@@ -1324,6 +1412,20 @@ index dd666e58905de41960fb3ee9107812ed2865ae55..8dd2f1f25d653bd04e9b7b2fe39f6426
              ) : (
                <form
                  className="flex shrink-0 items-center gap-1"
+diff --git a/packages/client-runtime/src/errors/orchestration.ts b/packages/client-runtime/src/errors/orchestration.ts
+--- a/packages/client-runtime/src/errors/orchestration.ts
++++ b/packages/client-runtime/src/errors/orchestration.ts
+@@ -7,6 +7,9 @@ import * as Schema from "effect/Schema";
+ const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
+ const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
+ 
++/** A local validation guard rejected the command before the first RPC. */
++export class DispatchRejectedBeforeRpcError extends Error {}
++
+ export function wasBootstrapThreadDeleted(error: unknown): boolean {
+   return (
+     isOrchestrationDispatchCommandError(error) && error.bootstrapThreadDisposition === "deleted"
+
 diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
 index f26c862191d1fe08946c3b6f58cf71e69cc83c8d..4ff11ddfe2e90b3bc51f7e544bfa21296d4deaec 100644
 --- a/packages/client-runtime/src/operations/commands.ts
@@ -1447,10 +1549,16 @@ index f26c862191d1fe08946c3b6f58cf71e69cc83c8d..4ff11ddfe2e90b3bc51f7e544bfa2129
  
 
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
-index 04b000cb68d727b3f7f0237b7c8bff5d8354e61f..9e9936a21f01759b87d9aede52f245e1af49e5a3 100644
 --- a/packages/client-runtime/src/rpc/client.ts
 +++ b/packages/client-runtime/src/rpc/client.ts
-@@ -234,6 +234,7 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
+@@ -1,5 +1,6 @@
+ import { routineSpan } from "@t3tools/shared/routineSpan";
+ import { msg } from "gt-i18n";
++import { DispatchRejectedBeforeRpcError } from "../errors/orchestration.ts";
+ import {
+   MarkedText,
+   markedTextEnglish,
+@@ -234,6 +235,7 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
      session: RpcSession,
      tag: TTag,
      input: EnvironmentRpcInput<TTag>,
@@ -1458,7 +1566,7 @@ index 04b000cb68d727b3f7f0237b7c8bff5d8354e61f..9e9936a21f01759b87d9aede52f245e1
    ) {
      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
      yield* Effect.annotateCurrentSpan({
-@@ -250,6 +251,12 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
+@@ -250,6 +252,14 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
        environmentLabel: supervisor.target.label,
        method: tag,
      });
@@ -1466,7 +1574,9 @@ index 04b000cb68d727b3f7f0237b7c8bff5d8354e61f..9e9936a21f01759b87d9aede52f245e1
 +    const send = readDispatchError
 +      ? Effect.suspend(() => {
 +          const error = readDispatchError();
-+          return error === null ? method(input) : Effect.die(new Error(error));
++          return error === null
++            ? method(input)
++            : Effect.die(new DispatchRejectedBeforeRpcError(error));
 +        })
 +      : method(input);
 +    return yield* send.pipe(Effect.ensuring(completeObservation));
