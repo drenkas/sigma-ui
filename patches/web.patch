@@ -359,6 +359,19 @@ index c0dd695ca024c998485b3fe05eda07dba6a281c0..677f0c714ded540838158c57fb83158e
    if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
      prompt = prompt.slice(CLAUDE_ULTRATHINK_PREFIX.length);
    }
+diff --git a/apps/web/src/components/chat/preparingComposerImages.ts b/apps/web/src/components/chat/preparingComposerImages.ts
+index dcf391dda1abc834b835f02f834b6727a3e386a1..d2172e194d93dc750f4f0847b91e68e466754a00 100644
+--- a/apps/web/src/components/chat/preparingComposerImages.ts
++++ b/apps/web/src/components/chat/preparingComposerImages.ts
+@@ -190,7 +190,7 @@ export function joinPreparedImagesToDraft<T>(insert: () => T): T {
+   }
+ }
+ 
+-function composerSendSettingsChanged(
++export function composerSendSettingsChanged(
+   before: ComposerThreadDraftState | null,
+   after: ComposerThreadDraftState | null,
+ ): boolean {
 diff --git a/apps/web/src/components/chat/restingComposerControlsMeasurement.ts b/apps/web/src/components/chat/restingComposerControlsMeasurement.ts
 index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e7152ca17c4 100644
 --- a/apps/web/src/components/chat/restingComposerControlsMeasurement.ts
@@ -388,10 +401,18 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab09862c230d35 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5e94c192d 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
-@@ -168,6 +168,16 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
+@@ -135,6 +135,7 @@ import {
+ import { appAtomRegistry } from "../../rpc/atomRegistry";
+ import {
+   countPreparingComposerImages,
++  composerSendSettingsChanged,
+   holdComposerSend,
+   watchComposerSendEdits,
+ } from "./preparingComposerImages";
+@@ -168,6 +169,22 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
  import type { SessionPhase } from "../../types";
  import type { DraftSessionState } from "../../composerDraftStore";
  import { draftSendGroup } from "../../lib/draftThreadGroup";
@@ -404,11 +425,17 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
 +} from "../sigma/workspace/workspaceModel";
 +import { readTeamSetup } from "../sigma/teams/teams";
 +import { installSddProtocolWatched, planSddSend, sddSetupUnchanged } from "../sigma/sdd/send";
++import {
++  type CapsuleWaitOutcome,
++  capsuleSendUnchanged,
++  capsuleTeamId,
++  waitForCapsuleWatched,
++} from "../sigma/sdd/capsuleGuard";
 +import { withSigmaContext } from "../sigma/context";
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
  import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
-@@ -225,6 +235,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
+@@ -225,6 +242,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
  type TimelineFollow = ReturnType<typeof useTimelineFollow>;
  
  interface ComposerSendInput {
@@ -416,7 +443,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1024,71 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1031,92 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
@@ -427,68 +454,89 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
 +    const loadingCapsules = carriesSigma
 +      ? pendingCapsuleLoad(environmentId, activeProject.id)
 +      : undefined;
++    // Every Sigma wait below is judged against the draft as it was when this message was captured:
++    // its model, runtime and permissions travel with the send and are not in the content compare.
++    const draftBeforeSigma = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
 +    let task: WorkspaceInput | undefined;
 +    if (workspace || loadingCapsules) {
-+      const before = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
 +      sendInFlightRef.current = true;
++      // Watched from before the wait to its end, so a model, runtime or permission change, an
++      // edit or a new attachment made meanwhile stops the send instead of being overtaken by it.
++      let capsuleWait: CapsuleWaitOutcome<WorkspaceInput | undefined>;
 +      try {
-+        if (workspace) task = await readWorkspaceContext(environmentId, activeProject);
-+        else await loadingCapsules;
-+      } catch (error) {
-+        if (isCurrentRouteThread())
-+          setThreadError(
-+            threadIdForSend,
-+            thrownErrorMessage(error, m) ?? m(msg("Could not load the capsule. Please try again.")),
-+          );
-+        return;
++        capsuleWait = await waitForCapsuleWatched({
++          watch: () => watchComposerSendEdits(composerDraftTarget),
++          wait: async () => {
++            if (workspace) return await readWorkspaceContext(environmentId, activeProject);
++            await loadingCapsules;
++            return undefined;
++          },
++          changed: () =>
++            (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true) ||
++            composerDraftContentChanged(
++              draftBeforeSigma,
++              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
++            ) ||
++            // Another load of this project's capsules began as this one ended: what the latest
++            // capsule says is not known yet.
++            (!workspace && pendingCapsuleLoad(environmentId, activeProject.id) !== undefined),
++        });
 +      } finally {
 +        sendInFlightRef.current = false;
 +      }
++      if (capsuleWait.kind === "failed") {
++        if (isCurrentRouteThread())
++          setThreadError(
++            threadIdForSend,
++            thrownErrorMessage(capsuleWait.error, m) ??
++              m(msg("Could not load the capsule. Please try again.")),
++          );
++        return;
++      }
 +      if (!isCurrentRouteThread()) return;
-+      if (
-+        composerDraftContentChanged(
-+          before,
-+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-+        )
-+      ) {
++      if (capsuleWait.kind === "changed") {
 +        setThreadError(
 +          threadIdForSend,
 +          m(msg("Draft changed while preparing this message. Review it and send again.")),
 +        );
 +        return;
 +      }
++      task = capsuleWait.value;
 +    }
-+    const capsule = !carriesSigma
-+      ? undefined
-+      : task
-+        ? {
-+            brief: workspaceBrief(
-+              task,
-+              Boolean(activeThread.worktreePath) ||
-+                sendEnvMode === "worktree" ||
-+                multipleModelSelections !== null,
-+            ),
-+            teamId: task.teamId,
-+          }
-+        : readCapsuleContext(
-+            environmentId,
-+            activeProject.id,
-+            threadIdForSend,
-+            (isServerThread
-+              ? activeThread.group
-+              : draftSendGroup(draftThread?.group, environmentId)) ?? null,
-+          );
++    // The capsule as it is now: read again after any later wait rather than reused from here.
++    const readCapsule = () =>
++      !carriesSigma
++        ? undefined
++        : task
++          ? {
++              brief: workspaceBrief(
++                task,
++                Boolean(activeThread.worktreePath) ||
++                  sendEnvMode === "worktree" ||
++                  multipleModelSelections !== null,
++              ),
++              teamId: task.teamId,
++            }
++          : readCapsuleContext(
++              environmentId,
++              activeProject.id,
++              threadIdForSend,
++              (isServerThread
++                ? activeThread.group
++                : draftSendGroup(draftThread?.group, environmentId)) ?? null,
++            );
++    const capsule = readCapsule();
 +    if (capsule && "error" in capsule) {
 +      setThreadError(threadIdForSend, capsule.error);
 +      return;
 +    }
-+    const readSetup = () =>
-+      readTeamSetup(environmentId, activeProject.id, threadIdForSend, capsule?.teamId);
-+    const setup = carriesSigma ? readSetup() : { brief: "", sdd: false };
++    const readSetup = (latest: ReturnType<typeof readCapsule>) =>
++      readTeamSetup(environmentId, activeProject.id, threadIdForSend, capsuleTeamId(latest));
++    const setup = carriesSigma ? readSetup(capsule) : { brief: "", sdd: false };
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1111,28 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1139,28 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -517,7 +565,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1167,12 +1265,22 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1167,12 +1293,22 @@ export function useComposerSend(input: ComposerSendInput) {
      );
      const messageIdForSend = newMessageId();
      const messageCreatedAt = new Date().toISOString();
@@ -541,7 +589,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1296,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1324,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -550,20 +598,20 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1310,59 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1338,74 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
-+    // The message is valid; before anything is uploaded, declined or cleared, make sure the
-+    // lead can read the protocol it is told to read. A failure keeps the draft and stops here.
-+    // The wait is watched from start to end: a model, runtime or permission change, an edit or
-+    // an SDD setting changed meanwhile (auto-commit is part of the brief) makes this message
-+    // stale, so it is not dispatched.
++    // Before anything is uploaded, declined or cleared, the lead must be able to read its protocol.
++    // The wait is watched throughout: a changed setting, draft, capsule or SDD setup (auto-commit
++    // is in the brief) makes this message stale, so it is not dispatched. A failure keeps the
++    // draft.
 +    if (sddSend.kind === "install") {
 +      const draftBeforeInstall = useComposerDraftStore
 +        .getState()
 +        .getComposerDraft(composerDraftTarget);
 +      const setupBeforeInstall = setup;
++      const capsuleBeforeInstall = { workspace, capsule };
 +      sendInFlightRef.current = true;
 +      const showsInstallWait = isCurrentRouteThread() && !sendQueuesBehindSetup;
 +      if (showsInstallWait) {
@@ -580,13 +628,28 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..80234cc11b4510e40277c6db23ab0986
 +          environmentId,
 +          cwd: sddSend.cwd,
 +          watch: () => watchComposerSendEdits(composerDraftTarget),
-+          changed: () =>
-+            (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true) ||
-+            composerDraftContentChanged(
-+              draftBeforeInstall,
-+              useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-+            ) ||
-+            !sddSetupUnchanged(setupBeforeInstall, readSetup()),
++          changed: () => {
++            const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
++            // The capsule and the team it suggests are read again, not reused: the capsule may
++            // have been saved, reloaded, assigned or replaced during the install.
++            const latestCapsule = readCapsule();
++            return (
++              (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true) ||
++              composerDraftContentChanged(draftBeforeInstall, draftNow) ||
++              composerSendSettingsChanged(draftBeforeSigma, draftNow) ||
++              !capsuleSendUnchanged(
++                capsuleBeforeInstall,
++                {
++                  workspace:
++                    carriesSigma &&
++                    isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id),
++                  capsule: latestCapsule,
++                },
++                pendingCapsuleLoad(environmentId, activeProject.id) !== undefined,
++              ) ||
++              !sddSetupUnchanged(setupBeforeInstall, readSetup(latestCapsule))
++            );
++          },
 +        });
 +      } finally {
 +        // A send that goes on keeps its claim on the composer through the checks below, so a
