@@ -5,6 +5,7 @@ import { useId } from "react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { Switch } from "../../ui/switch";
 import { Toggle, ToggleGroup } from "../../ui/toggle-group";
+import type { SddSettings } from "./profile";
 
 /**
  * Native controls for spec-driven development (SDD) orchestration, meant to sit inside the
@@ -12,16 +13,10 @@ import { Toggle, ToggleGroup } from "../../ui/toggle-group";
  * team picker, and persistence belongs to the caller.
  */
 
+export type { SddSettings };
 export type OrchestrationMode = "team" | "sdd";
-export type SddDepth = "quick" | "standard" | "full";
-export type SddArtifactLanguage = "en" | "uk";
-
-/** Structural copy of the SDD profile settings; the profile module owns the stored shape. */
-export type SddSettings = {
-  readonly depth: SddDepth;
-  readonly artifactLanguage: SddArtifactLanguage;
-  readonly autoCommit: boolean;
-};
+export type SddDepth = SddSettings["depth"];
+export type SddArtifactLanguage = SddSettings["artifactLanguage"];
 
 export const ORCHESTRATION_MODES: ReadonlyArray<OrchestrationMode> = ["team", "sdd"];
 export const SDD_DEPTHS: ReadonlyArray<SddDepth> = ["quick", "standard", "full"];
@@ -54,14 +49,15 @@ const DEPTH_LABELS = {
   full: msg({ context: "SDD depth option" })`Full`,
 } as const;
 const DEPTH_DESCRIPTIONS = {
-  quick: msg`A short spec and task list for small, well-understood changes.`,
-  standard: msg`Spec, plan and tasks with a check between stages.`,
-  full: msg`Adds research and a design review before planning, for larger or risky features.`,
+  quick: msg`A short interview and the fewest stages, for small, well-understood changes.`,
+  standard: msg`The normal stages, with a check after each one.`,
+  full: msg`A deep interview, every stage and a review of each document, for larger or risky features.`,
 } as const;
 
 const STAGES = [
-  msg({ context: "SDD stage" })`Specify`,
-  msg({ context: "SDD stage" })`Plan`,
+  msg({ context: "SDD stage where the lead asks the user questions" })`Interview`,
+  msg({ context: "SDD stage" })`Spec`,
+  msg({ context: "SDD stage" })`Design`,
   msg({ context: "SDD stage" })`Tasks`,
   msg({ context: "SDD stage" })`Implement`,
   msg({ context: "SDD stage" })`Verify`,
@@ -202,7 +198,7 @@ export function SddSettingsControl(props: {
           </ToggleGroup>
         </div>
         <p id={languageHintId} className={FIELD_HINT}>
-          <T>Used for the spec, plan and task files. Code and commit messages stay in English.</T>
+          <T>Used for the spec, plan and task files. Code and identifiers stay in English.</T>
         </p>
       </div>
 
@@ -226,7 +222,7 @@ export function SddSettingsControl(props: {
         <p id={commitHintId} className={FIELD_HINT}>
           {settings.autoCommit ? (
             <T>
-              Asks once per feature branch, then commits the docs and each verified task. Never
+              Asks once per feature and branch, then commits the docs and each verified task. Never
               pushes or ships.
             </T>
           ) : (
