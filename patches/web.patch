@@ -401,7 +401,7 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5e94c192d 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f96671ee97 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -135,6 +135,7 @@ import {
@@ -412,10 +412,11 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
    holdComposerSend,
    watchComposerSendEdits,
  } from "./preparingComposerImages";
-@@ -168,6 +169,22 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
+@@ -168,6 +169,25 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
  import type { SessionPhase } from "../../types";
  import type { DraftSessionState } from "../../composerDraftStore";
  import { draftSendGroup } from "../../lib/draftThreadGroup";
++import { readProject, readThreadShell } from "../../state/entities";
 +import { pendingCapsuleLoad, readCapsuleContext } from "../sigma/capsules/capsules";
 +import { readWorkspaceContext } from "../sigma/workspace/workspaceContext";
 +import {
@@ -426,8 +427,10 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
 +import { readTeamSetup } from "../sigma/teams/teams";
 +import { installSddProtocolWatched, planSddSend, sddSetupUnchanged } from "../sigma/sdd/send";
 +import {
++  type CapsuleSendTarget,
 +  type CapsuleWaitOutcome,
 +  capsuleSendUnchanged,
++  capsuleTargetChange,
 +  capsuleTeamId,
 +  waitForCapsuleWatched,
 +} from "../sigma/sdd/capsuleGuard";
@@ -435,7 +438,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
  import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
-@@ -225,6 +242,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
+@@ -225,6 +245,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
  type TimelineFollow = ReturnType<typeof useTimelineFollow>;
  
  interface ComposerSendInput {
@@ -443,12 +446,81 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1031,92 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1034,155 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
 +    // Approval feedback goes to the approval as bare text and starts no turn: no Sigma context.
 +    const carriesSigma = approvalFeedbackTarget === undefined;
++    const sentGroup = isServerThread
++      ? activeThread.group
++      : draftSendGroup(draftThread?.group, environmentId);
++    const sentTarget: CapsuleSendTarget = {
++      environmentId: activeThread.environmentId,
++      projectId: activeProject.id,
++      workspaceRoot: activeProject.workspaceRoot,
++      worktreePath: activeThread.worktreePath,
++      groupId: sentGroup?.id ?? null,
++      draftGroupId: isServerThread ? null : (draftThread?.group?.id ?? null),
++      draftWorkspaceMode: isServerThread ? null : (draftThread?.envMode ?? null),
++    };
++    const readLiveTarget = (): CapsuleSendTarget | null => {
++      const threadRef = scopeThreadRef(environmentId, threadIdForSend);
++      const shell = readThreadShell(threadRef);
++      const store = useComposerDraftStore.getState();
++      const draft = isServerThread
++        ? null
++        : draftId === null
++          ? store.getDraftSessionByRef(threadRef)
++          : store.getDraftSession(draftId);
++      const thread = isServerThread ? shell : shell === null ? draft : null;
++      if (!thread) return null;
++      if (draft && draft.threadId !== threadIdForSend) return null;
++      const project = readProject(scopeProjectRef(thread.environmentId, thread.projectId));
++      if (!project) return null;
++      return {
++        environmentId: thread.environmentId,
++        projectId: project.id,
++        workspaceRoot: project.workspaceRoot,
++        worktreePath: thread.worktreePath,
++        groupId:
++          (isServerThread ? shell?.group : draftSendGroup(draft?.group, environmentId))?.id ?? null,
++        draftGroupId: isServerThread ? null : (draft?.group?.id ?? null),
++        draftWorkspaceMode: draft?.envMode ?? null,
++      };
++    };
++    const readSigmaTargetError = () => {
++      if (!carriesSigma) return null;
++      switch (capsuleTargetChange(sentTarget, readLiveTarget())) {
++        case "gone":
++          return m(
++            msg(
++              "This chat or its project is no longer available. Reopen the chat or choose a project before sending.",
++            ),
++          );
++        case "place":
++          return m(
++            msg(
++              "This chat’s project or workspace changed while preparing the message. Review the destination and send again.",
++            ),
++          );
++        case "group":
++          return m(
++            msg(
++              "This chat’s group changed while preparing the message. Review its capsule and send again.",
++            ),
++          );
++        case "same":
++          return null;
++      }
++    };
++    const stopIfSigmaTargetChanged = () => {
++      const error = readSigmaTargetError();
++      if (error === null) return false;
++      setThreadError(threadIdForSend, error);
++      return true;
++    };
++    if (stopIfSigmaTargetChanged()) return;
 +    const workspace =
 +      carriesSigma && isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id);
 +    const loadingCapsules = carriesSigma
@@ -484,6 +556,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
 +      } finally {
 +        sendInFlightRef.current = false;
 +      }
++      if (stopIfSigmaTargetChanged()) return;
 +      if (capsuleWait.kind === "failed") {
 +        if (isCurrentRouteThread())
 +          setThreadError(
@@ -517,14 +590,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
 +              ),
 +              teamId: task.teamId,
 +            }
-+          : readCapsuleContext(
-+              environmentId,
-+              activeProject.id,
-+              threadIdForSend,
-+              (isServerThread
-+                ? activeThread.group
-+                : draftSendGroup(draftThread?.group, environmentId)) ?? null,
-+            );
++          : readCapsuleContext(environmentId, activeProject.id, threadIdForSend, sentGroup ?? null);
 +    const capsule = readCapsule();
 +    if (capsule && "error" in capsule) {
 +      setThreadError(threadIdForSend, capsule.error);
@@ -536,7 +602,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1139,28 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1205,28 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -565,7 +631,23 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1167,12 +1293,22 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1247,7 @@ export function useComposerSend(input: ComposerSendInput) {
+       }).finally(() => {
+         sendInFlightRef.current = false;
+       });
++      if (stopIfSigmaTargetChanged()) return;
+       if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
+         projectIsGitRepo = false;
+       }
+@@ -1128,6 +1321,7 @@ export function useComposerSend(input: ComposerSendInput) {
+         sendInFlightRef.current = false;
+         if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
+       });
++      if (stopIfSigmaTargetChanged()) return;
+       if (layoutApproval.status === "cancelled") return;
+       if (layoutApproval.status === "blocked") {
+         setThreadError(threadIdForSend, layoutApproval.message);
+@@ -1167,12 +1361,22 @@ export function useComposerSend(input: ComposerSendInput) {
      );
      const messageIdForSend = newMessageId();
      const messageCreatedAt = new Date().toISOString();
@@ -589,7 +671,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1324,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1392,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -598,7 +680,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1338,74 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1406,79 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -629,6 +711,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
 +          cwd: sddSend.cwd,
 +          watch: () => watchComposerSendEdits(composerDraftTarget),
 +          changed: () => {
++            if (readSigmaTargetError() !== null) return true;
 +            const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
 +            // The capsule and the team it suggests are read again, not reused: the capsule may
 +            // have been saved, reloaded, assigned or replaced during the install.
@@ -657,6 +740,10 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
 +        if (installed?.kind !== "ready") sendInFlightRef.current = false;
 +        if (showsInstallWait && isCurrentRouteThread()) resetLocalDispatch();
 +      }
++      if (stopIfSigmaTargetChanged()) {
++        sendInFlightRef.current = false;
++        return;
++      }
 +      if (installed.kind === "failed") {
 +        setThreadError(threadIdForSend, installed.error);
 +        return;
@@ -673,6 +760,63 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..04ae32f86946c886a157bfbdd40ab5a5
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
+@@ -1247,11 +1524,13 @@ export function useComposerSend(input: ComposerSendInput) {
+     }
+ 
+     const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
+-    if (draftChangedDuringPreparation()) {
++    const targetErrorBeforeDispatch = readSigmaTargetError();
++    if (targetErrorBeforeDispatch !== null || draftChangedDuringPreparation()) {
+       sendInFlightRef.current = false;
+       setThreadError(
+         threadIdForSend,
+-        m(msg("Draft changed while preparing this message. Review it and send again.")),
++        targetErrorBeforeDispatch ??
++          m(msg("Draft changed while preparing this message. Review it and send again.")),
+       );
+       setDockedDraftHeroThreadKey((currentThreadKey) =>
+         currentThreadKey === activeThreadKey ? null : currentThreadKey,
+@@ -1284,11 +1563,13 @@ export function useComposerSend(input: ComposerSendInput) {
+         images: composerAttachmentsSnapshot,
+         draftTarget: composerDraftTarget,
+       });
+-      if (draftChangedDuringPreparation()) {
++      const targetErrorAfterUploads = readSigmaTargetError();
++      if (targetErrorAfterUploads !== null || draftChangedDuringPreparation()) {
+         sendInFlightRef.current = false;
+         setThreadError(
+           threadIdForSend,
+-          m(msg("Draft changed while preparing this message. Review it and send again.")),
++          targetErrorAfterUploads ??
++            m(msg("Draft changed while preparing this message. Review it and send again.")),
+         );
+         setDockedDraftHeroThreadKey((currentThreadKey) =>
+           currentThreadKey === activeThreadKey ? null : currentThreadKey,
+@@ -1441,6 +1722,13 @@ export function useComposerSend(input: ComposerSendInput) {
+         return;
+       }
+     }
++    if (stopIfSigmaTargetChanged()) {
++      sendInFlightRef.current = false;
++      setDockedDraftHeroThreadKey((currentThreadKey) =>
++        currentThreadKey === activeThreadKey ? null : currentThreadKey,
++      );
++      return;
++    }
+     if (sendQueuesBehindSetup) {
+       setSetupQueueSendThreadKey(activeThreadKey);
+     } else if (isCurrentRouteThread()) {
+@@ -1566,6 +1854,10 @@ export function useComposerSend(input: ComposerSendInput) {
+ 
+     const turnAttachmentsResult = await settlePromise(async () => {
+       const turnAttachments = await turnAttachmentsPromise;
++      if (isServerThread && sddSend.kind === "install") {
++        const targetError = readSigmaTargetError();
++        if (targetError !== null) throw new Error(targetError);
++      }
+       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
+       if (liveFileBlockReason !== null) {
+         throw new Error(liveFileBlockReason);
 diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
 index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..0c8dbb30f8560dde756ce4dd600799093c5c8092 100644
 --- a/apps/web/src/components/chat/useMultipleModelSend.ts
