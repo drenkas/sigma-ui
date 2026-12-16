@@ -4,11 +4,14 @@ import { withSigmaContext } from "../context";
 import { type SddFileRpc, ensureSddProtocol } from "./install";
 import { type SddProfile, buildSddBrief, DEFAULT_SDD_SETTINGS } from "./profile";
 import {
+  type SddComposerEdits,
   type SddInstaller,
   type SddSendInput,
   carriesSddContext,
   installSddProtocolForSend,
+  installSddProtocolWatched,
   planSddSend,
+  sddSetupUnchanged,
 } from "./send";
 
 const OFF = { enabled: false, members: [], instructions: "" };
@@ -42,6 +45,9 @@ function input(overrides: Partial<SddSendInput> = {}): SddSendInput {
     workspaceProject: false,
     worktreeMode: false,
     multipleModels: false,
+    projectIsScratch: false,
+    attachments: 0,
+    approvalFeedback: false,
     ...overrides,
   };
 }
@@ -71,10 +77,48 @@ describe("carriesSddContext", () => {
   });
 
   it("agrees with what withSigmaContext sends", () => {
-    for (const text of ["Build it", "/compact", "Plain\n\ntext"]) {
-      const sddSends = withSigmaContext(text, [], BRIEF, undefined, true) !== text;
-      expect(carriesSddContext(text, { brief: BRIEF, sdd: true }, undefined)).toBe(sddSends);
+    for (const text of ["Build it", "/compact", "Plain\n\ntext", "/src/a.ts needs review"]) {
+      for (const attachments of [0, 1]) {
+        const sddSends = withSigmaContext(text, [], BRIEF, undefined, true, attachments) !== text;
+        expect(
+          carriesSddContext(text, { brief: BRIEF, sdd: true }, undefined, attachments),
+          `${text} with ${attachments} attachments`,
+        ).toBe(sddSends);
+      }
     }
+  });
+
+  it("follows T3: a path is a normal message, and so is any message with attachments", () => {
+    const setup = { brief: BRIEF, sdd: true };
+    expect(carriesSddContext("/src/a.ts needs review", setup, undefined)).toBe(true);
+    expect(carriesSddContext("/Users/me/app/main.ts", setup, undefined)).toBe(true);
+    expect(carriesSddContext("/compact", setup, undefined, 1)).toBe(true);
+    expect(carriesSddContext("/compact", setup, undefined, 0)).toBe(false);
+  });
+});
+
+describe("sddSetupUnchanged", () => {
+  it("compares the brief, which holds auto-commit, and the SDD flag", () => {
+    const setup = { brief: BRIEF, sdd: true };
+    expect(sddSetupUnchanged(setup, { brief: BRIEF, sdd: true })).toBe(true);
+    const autoCommit = buildSddBrief({
+      name: "Spec flow",
+      roles: {
+        analyst: OFF,
+        architect: OFF,
+        planner: OFF,
+        research: OFF,
+        workers: OFF,
+        ui: OFF,
+        qa: OFF,
+        review: OFF,
+      },
+      sdd: { ...DEFAULT_SDD_SETTINGS, autoCommit: !DEFAULT_SDD_SETTINGS.autoCommit },
+    } satisfies SddProfile);
+    expect(autoCommit).not.toBe(BRIEF);
+    expect(sddSetupUnchanged(setup, { brief: autoCommit, sdd: true })).toBe(false);
+    expect(sddSetupUnchanged(setup, { brief: BRIEF, sdd: false })).toBe(false);
+    expect(sddSetupUnchanged(setup, { brief: "Team brief", sdd: false })).toBe(false);
   });
 });
 
@@ -139,6 +183,68 @@ describe("planSddSend", () => {
       expect(plan.kind).toBe("blocked");
       expect(plan.kind === "blocked" && plan.error).toMatch(/worktree does not exist yet/);
     }
+  });
+
+  it("blocks a No project scratch draft, whose folder the server allocates later", () => {
+    for (const worktreePath of [null, undefined, "", "   "]) {
+      const plan = planSddSend(input({ projectIsScratch: true, worktreePath }));
+      expect(plan.kind).toBe("blocked");
+      expect(plan.kind === "blocked" && plan.error).toMatch(/No project/);
+      expect(plan.kind === "blocked" && plan.error).toMatch(/draft was kept/);
+    }
+    // Even with the worktree picker off: the scratch root is never where the turn runs.
+    expect(planSddSend(input({ projectIsScratch: true, worktreeMode: false })).kind).toBe(
+      "blocked",
+    );
+  });
+
+  it("installs for a scratch thread that already has its own folder", () => {
+    expect(planSddSend(input({ projectIsScratch: true, worktreePath: "/scratch/2026-a" }))).toEqual(
+      {
+        kind: "install",
+        cwd: "/scratch/2026-a",
+      },
+    );
+  });
+
+  it("leaves ordinary scratch sends alone", () => {
+    const none = { kind: "none" } as const;
+    const scratch = { projectIsScratch: true };
+    expect(planSddSend(input({ ...scratch, setup: { brief: "Team brief", sdd: false } }))).toEqual(
+      none,
+    );
+    expect(planSddSend(input({ ...scratch, setup: { brief: "", sdd: false } }))).toEqual(none);
+    expect(planSddSend(input({ ...scratch, text: "/compact" }))).toEqual(none);
+  });
+
+  it("does nothing for approval feedback, which sends bare text and starts no turn", () => {
+    const none = { kind: "none" } as const;
+    expect(planSddSend(input({ approvalFeedback: true }))).toEqual(none);
+    // Not even the blocks apply: nothing is installed and nothing is refused.
+    expect(
+      planSddSend(
+        input({
+          approvalFeedback: true,
+          multipleModels: true,
+          workspaceProject: true,
+          projectIsScratch: true,
+          projectEnvironmentId: "other",
+        }),
+      ),
+    ).toEqual(none);
+    expect(planSddSend(input({ approvalFeedback: false })).kind).toBe("install");
+  });
+
+  it("plans from T3's command rule: paths and attachments are normal messages", () => {
+    expect(planSddSend(input({ text: "/src/a.ts needs review" }))).toEqual({
+      kind: "install",
+      cwd: "/repo",
+    });
+    expect(planSddSend(input({ text: "/compact", attachments: 1 }))).toEqual({
+      kind: "install",
+      cwd: "/repo",
+    });
+    expect(planSddSend(input({ text: "/compact", attachments: 0 }))).toEqual({ kind: "none" });
   });
 
   it("blocks a project or thread that is on another environment", () => {
@@ -267,5 +373,139 @@ describe("installSddProtocolForSend", () => {
       }),
     );
     expect(result).toMatch(/Unknown error/);
+  });
+});
+
+describe("installSddProtocolWatched", () => {
+  /** A watch that records when it starts and stops, and reports `edits` when stopped. */
+  function watcher(events: string[], edits: () => SddComposerEdits = () => "ready") {
+    return () => {
+      events.push("watch");
+      return () => {
+        events.push("stop");
+        return edits();
+      };
+    };
+  }
+
+  it("is ready when the install worked and nothing changed", async () => {
+    const { rpc, files } = memoryRpc();
+    const events: string[] = [];
+    const outcome = await installSddProtocolWatched(
+      { environmentId: ENV, cwd: "/repo", watch: watcher(events), changed: () => false },
+      installerOver(rpc),
+    );
+    expect(outcome).toEqual({ kind: "ready" });
+    expect(files.size).toBe(3);
+    expect(events).toEqual(["watch", "stop"]);
+  });
+
+  it("watches the whole wait: from before the installer loads until the install is done", async () => {
+    const events: string[] = [];
+    const { rpc } = memoryRpc();
+    const load = async (): Promise<SddInstaller> => {
+      events.push("load");
+      return {
+        files: BUNDLE,
+        ensure: async (request) => {
+          events.push("ensure");
+          const result = await ensureSddProtocol({ ...request, rpc });
+          events.push("ensured");
+          return result;
+        },
+      };
+    };
+    await installSddProtocolWatched(
+      {
+        environmentId: ENV,
+        cwd: "/repo",
+        watch: watcher(events),
+        changed: () => {
+          events.push("changed?");
+          return false;
+        },
+      },
+      load,
+    );
+    expect(events).toEqual(["watch", "load", "ensure", "ensured", "stop", "changed?"]);
+  });
+
+  it("reports a change made during the wait, which must stop the send", async () => {
+    for (const edits of ["edited", "attachments-cancelled"] as const) {
+      const { rpc } = memoryRpc();
+      const outcome = await installSddProtocolWatched(
+        { environmentId: ENV, cwd: "/repo", watch: watcher([], () => edits), changed: () => false },
+        installerOver(rpc),
+      );
+      expect(outcome, edits).toEqual({ kind: "changed" });
+    }
+  });
+
+  it("reports what the watch cannot see: content, pending attachments and the SDD setup", async () => {
+    const { rpc } = memoryRpc();
+    const outcome = await installSddProtocolWatched(
+      { environmentId: ENV, cwd: "/repo", watch: watcher([]), changed: () => true },
+      installerOver(rpc),
+    );
+    expect(outcome).toEqual({ kind: "changed" });
+  });
+
+  it("asks for the setup again only once the install is back", async () => {
+    let setup = { brief: BRIEF, sdd: true };
+    const before = setup;
+    const { rpc } = memoryRpc();
+    const load = async (): Promise<SddInstaller> => ({
+      files: BUNDLE,
+      ensure: async (request) => {
+        // Auto-commit is flipped while the install is in flight.
+        setup = { brief: BRIEF + "\nautoCommit is OFF", sdd: true };
+        return ensureSddProtocol({ ...request, rpc });
+      },
+    });
+    const outcome = await installSddProtocolWatched(
+      {
+        environmentId: ENV,
+        cwd: "/repo",
+        watch: watcher([]),
+        changed: () => !sddSetupUnchanged(before, setup),
+      },
+      load,
+    );
+    expect(outcome).toEqual({ kind: "changed" });
+  });
+
+  it("shows an install failure, even when the draft also changed", async () => {
+    const broken: SddFileRpc = {
+      readFile: async () => {
+        throw new Error("Not connected");
+      },
+      writeFile: async () => undefined,
+    };
+    for (const edits of ["ready", "edited"] as const) {
+      const outcome = await installSddProtocolWatched(
+        {
+          environmentId: ENV,
+          cwd: "/repo",
+          watch: watcher([], () => edits),
+          changed: () => true,
+        },
+        installerOver(broken),
+      );
+      expect(outcome.kind).toBe("failed");
+      expect(outcome.kind === "failed" && outcome.error).toMatch(/Not connected/);
+      expect(outcome.kind === "failed" && outcome.error).toMatch(/draft was kept/);
+    }
+  });
+
+  it("stops watching even when the load fails", async () => {
+    const events: string[] = [];
+    const outcome = await installSddProtocolWatched(
+      { environmentId: ENV, cwd: "/repo", watch: watcher(events), changed: () => false },
+      async () => {
+        throw new Error("Failed to fetch dynamically imported module");
+      },
+    );
+    expect(outcome.kind).toBe("failed");
+    expect(events).toEqual(["watch", "stop"]);
   });
 });

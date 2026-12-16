@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 
 import type { Browser } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
@@ -196,11 +196,11 @@ test(
     const ui = studio(screen, browser, app.baseUrl ?? "", project);
     await t3.open(thread);
 
-    // A new preset switched to SDD mode shows eight roles, and none of them needs a model.
+    // A new preset starts in rename mode and seeds Workers from the composer's model. Switched to
+    // SDD mode it shows eight roles, and only Workers has a model.
     await ui.open({ timeout: 120_000 });
     await ui.master.tap();
     await screen.getByRole("button", "New preset").tap();
-    await screen.getByLabel("Rename preset").tap();
     await screen.getByLabel("Preset name").fill("SDD Studio");
     await screen.getByLabel("Finish renaming").tap();
     await ui.mode("SDD");
@@ -218,7 +218,7 @@ test(
     await app.screenshot("sdd-settings");
     await ui.close();
 
-    // Nothing is assigned yet, and a regular message still carries the whole SDD brief.
+    // Unassigned roles still appear in the full brief, alongside the seeded Worker.
     await screen.getByLabel(/^(?:Team|SDD): SDD Studio$/).waitFor();
     await ui.send("Draft the settings spec");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
@@ -271,11 +271,14 @@ test(
     await ui.close();
 
     // Another message repeats the brief with the new role and finds the protocol already there.
+    // Both briefs list the seeded Worker's target; only this one also carries the Research target
+    // and its instructions, and the roles without a model are still marked degraded in both.
     await ui.send("Write the plan");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
     await expect(ui.blocks("depth: full (")).toHaveCount(2);
-    await expect(ui.blocks("Targets (pick one per task):")).toHaveCount(1);
-    await expect(ui.blocks('{"providerInstanceId":')).toHaveCount(1);
+    await expect(ui.blocks("Targets (pick one per task):")).toHaveCount(2);
+    await expect(ui.blocks('{"providerInstanceId":')).toHaveCount(2);
+    await expect(ui.blocks(/(?:NO MODEL ASSIGNED|OFF): DEGRADED/)).toHaveCount(2);
     await expect(
       ui.blocks("Instructions (pass verbatim to this role's delegates): Cite file:line evidence."),
     ).toHaveCount(1);
@@ -361,5 +364,49 @@ test(
     expect(final.manifestSource).toBe(installed.manifestSource);
     expect(final.coreModified).toBe(installed.coreModified);
     expect(final.manifestModified).toBe(installed.manifestModified);
+  },
+);
+
+test(
+  "An SDD send refuses an edited protocol file, keeps the draft and leaves the file alone",
+  WEB,
+  async ({ t3, app, screen, browser }) => {
+    const project = await t3.project("sdd-edited-protocol");
+    const thread = await t3.thread({ project, title: "Edited protocol", messages: ["Hello"] });
+    const ui = studio(screen, browser, app.baseUrl ?? "", project);
+    await t3.open(thread);
+
+    // The first SDD message installs the protocol.
+    await ui.open({ timeout: 120_000 });
+    await ui.master.tap();
+    await ui.mode("SDD");
+    await ui.close();
+    await ui.send("Write the spec");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    const first = await ui.installed();
+
+    // The user edits a bundled file in place. Sigma must not overwrite it or send around it.
+    const corePath = `${project}/.sigma/sdd/1/core.md`;
+    const edited = `${first.core}\nLocal rule: keep this line.\n`;
+    await writeFile(corePath, edited);
+
+    const draft = "Plan the tasks";
+    const composer = screen.getByTestId("composer-editor");
+    await composer.fill(draft);
+    await composer.press("Enter");
+    await expect(
+      screen.getByText(
+        /so the message was not sent\. Your draft was kept\..*differs from the bundled protocol file/,
+      ),
+    ).toBeVisible();
+    await app.screenshot("sdd-edited-protocol");
+
+    // Nothing went out, the draft is still in the composer and the edited file is untouched.
+    await expect(composer).toContainText(draft);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    expect(await readFile(corePath, "utf8")).toBe(edited);
+    expect(await readFile(`${project}/.sigma/sdd/1/manifest.json`, "utf8")).toBe(
+      first.manifestSource,
+    );
   },
 );

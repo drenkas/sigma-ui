@@ -1,3 +1,5 @@
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+
 import { SDD_CONTEXT_REMINDER } from "./sdd/profile";
 
 const start = "\n\n<sigma_context>\n";
@@ -23,6 +25,11 @@ export function splitSigmaContext(text: string) {
  * on every normal send; capsule edits, a changed brief, a switch to or from Team and a detach all
  * need no special casing because there is no earlier-setup state to track. Without a context
  * (detach), `sdd` has no effect and the usual clear-and-dedup rules apply.
+ *
+ * What counts as a provider command depends on who asks. An SDD send asks T3 itself
+ * (`isSlashCommand`): a message with `attachments` is never a command, and `/src/a.ts needs review`
+ * is a path, so both carry the brief. Team sends and detaches keep the older, wider rule that any
+ * leading `/word` is left untouched.
  */
 export function withSigmaContext(
   text: string,
@@ -30,16 +37,21 @@ export function withSigmaContext(
   team: string,
   capsule: string | undefined,
   sdd = false,
+  attachments = 0,
 ) {
-  // Provider commands must reach the server with their exact arguments.
-  if (/^\s*\/\S/.test(text) || splitSigmaContext(text).context !== null) return text;
-  const previous = history.findLast(
-    (message) => message.role === "user" && message.text.endsWith(end),
-  );
   const context = [team, capsule]
     .filter(Boolean)
     .join("\n\n")
     .replaceAll(/<(\/?sigma_context)>/gi, "&lt;$1&gt;");
+  // Provider commands must reach the server with their exact arguments.
+  const command =
+    context && sdd
+      ? isSlashCommand({ text, attachments: Array.from({ length: attachments }) })
+      : /^\s*\/\S/.test(text);
+  if (command || splitSigmaContext(text).context !== null) return text;
+  const previous = history.findLast(
+    (message) => message.role === "user" && message.text.endsWith(end),
+  );
   if (!context && !previous) return text;
   if (context && sdd) {
     return text + start + sddSetup + context + "\n\n" + SDD_CONTEXT_REMINDER + end;
