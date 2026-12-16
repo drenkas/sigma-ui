@@ -596,6 +596,7 @@ describe("SDD cross-file consistency", () => {
       "gate",
       "testPackages",
       "testFiles",
+      "commitRequired",
       "commit",
       "blockedReason",
     ]);
@@ -818,6 +819,15 @@ describe("SDD cross-file consistency", () => {
     expect(resume).toContain("A gate is never set to `review`");
     expect(text("state.md")).toContain("## Task state");
     expect(text("core.md")).toContain("§Task state");
+  });
+
+  it("resumes GREEN for a RED-verified active task before selecting its dependent", () => {
+    const resume = section("state.md", "Resume").replace(/\s+/g, " ");
+    expect(resume).toContain("first unverified phase of the active task");
+    expect(resume).toContain("T1 has accepted RED and T2 is pending with a dependency on T1");
+    expect(resume).toContain("resume T1 at GREEN");
+    expect(resume).toContain("Select a new task only after the active task completes");
+    expect(resume).toContain("Aggregate statuses are for reporting");
   });
 
   it("names the sanctioned edits and the shapeHash that keeps status changes harmless", () => {

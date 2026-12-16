@@ -259,7 +259,8 @@ export const TEST_PLAN_TEMPLATE = md`
 <!-- Template for the test-plan stage. -->
 <!-- Standard / full depth: write to docs/features/<slug>/test-plan.md (this whole file). -->
 <!-- Quick depth ONLY (¦depth: quick¦, any size): paste only the "## AC coverage" + "## Edge cases / error paths" blocks -->
-<!--       inline into spec.md under a ¦## Test plan¦ heading — no frontmatter, no separate file. -->
+<!-- Inline them as level-three headings under ¦## Test plan¦ in spec.md and fill the Quick evidence prompts. -->
+<!-- Quick uses no frontmatter or separate plan file. -->
 <!-- XS/S features at standard or full depth still get this whole file. -->
 <!-- The plan is written BEFORE tests exist; the red stage reads the AC→test map and writes the -->
 <!-- failing tests against it. Stay STACK-AGNOSTIC: name test LEVELS and test PACKAGES (paths), never a -->
@@ -313,6 +314,9 @@ feature_size: "<XS|S|M|L|XL>"
 | AC-03 <authorization> | <e.g. caller without rights is refused> | integration | ¦<path/to/tests>¦ | <refused, action not performed> |
 | AC-04 <domain invariant> | <e.g. invariant holds after the operation> | integration | ¦<path/to/tests>¦ | <invariant still true> |
 
+<!-- Quick: below the table record the real dependency, seed and cleanup for each integration row. -->
+- Quick integration evidence: <AC and test name → real dependency, seed strategy, per-test or per-suite cleanup>.
+
 ## Edge cases / error paths
 
 <!-- Each error / authorization AC gets its OWN dedicated row — never folded into a happy path. -->
@@ -321,6 +325,12 @@ feature_size: "<XS|S|M|L|XL>"
 - <missing required identifier> → expected: <named outcome>
 - <malformed input> → expected: <named outcome>
 - <dependency unavailable> → expected: <the spec's fallback behaviour, e.g. fail-open / fail-closed>
+
+<!-- Quick: fill one scenario per numeric NFR, with rate, duration, metric and threshold. -->
+- Quick load evidence: <numeric NFR → rate, duration, metric and threshold>.
+<!-- Quick with no numeric NFR: replace the load bullet with the following literal. -->
+<!-- N/A: no numeric NFR to load-test. -->
+<!-- Standard / full: omit the Quick prompts and bullets here; fill Test data and NFR validation below. -->
 
 ## Test data
 

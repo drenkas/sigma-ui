@@ -42,6 +42,36 @@ describe("SDD delivery stages", () => {
     expect(text("templates/test-plan.md")).toContain("Quick depth ONLY");
   });
 
+  it("carries integration and load evidence in the two Quick plan blocks", () => {
+    const inline = text("templates/test-plan.md")
+      .split("## AC coverage\n")[1]
+      ?.split("## Test data\n")[0];
+    expect(inline).toContain("dependency, seed and cleanup");
+    expect(inline).toContain("rate, duration, metric and threshold");
+    expect(inline).toContain("<!-- N/A: no numeric NFR to load-test. -->");
+    const checks = text("stages/test-plan.md").split("## Self-check")[1]?.split("## Evidence")[0];
+    expect(checks).toContain("seed and cleanup");
+    expect(checks).toContain("inline evidence at Quick depth");
+  });
+
+  it("reconciles an interrupted required commit before accepting done or opening review", () => {
+    const state = text("state.md").replace(/\s+/g, " ");
+    const gate = text("stages/refactor-gate.md").replace(/\s+/g, " ");
+    const review = text("stages/review.md").replace(/\s+/g, " ");
+    expect(gate).toContain("persist `commitRequired: true` before staging or committing");
+    expect(gate).toContain("persist `commitRequired: false`");
+    expect(state).toContain("Record one exact candidate without committing again");
+    expect(state).toContain("Zero candidates");
+    expect(state).toContain(
+      "resume at `COMMIT` after revalidating consent, ownership and the gate",
+    );
+    expect(state).toContain("never auto-retry an uncertain write");
+    expect(state).toContain("Conflicting candidates, multiple matches or uncertain Git state");
+    expect(state).toContain("keep the requirement pending and stop without staging or committing");
+    expect(state).toContain("Settings changes never clear a recorded commit requirement");
+    expect(review).toContain("a valid recorded commit for every task that requires one");
+  });
+
   it("defines a red strategy per layer and never accepts a fake red", () => {
     const red = text("stages/red.md");
     for (const layer of ["domain, app", "ports", "infra", "ui", "migration", "wiring"]) {
