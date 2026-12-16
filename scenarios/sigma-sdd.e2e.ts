@@ -370,6 +370,93 @@ test(
 );
 
 test(
+  "Chats sharing one preset keep independent Team, SDD and Off modes across reload",
+  WEB,
+  async ({ t3, app, screen, browser }) => {
+    const project = await t3.project("sdd-thread-modes");
+    const first = await t3.thread({ project, title: "First chat", messages: ["Hello"] });
+    const second = await t3.thread({ project, title: "Second chat", messages: ["Hi"] });
+    const ui = studio(screen, browser, app.baseUrl ?? "", project);
+    const sharedPreset = screen.getByLabel(/^(?:Team|SDD): Shared delivery$/);
+    const off = screen.getByLabel("Team delegation off", { exact: true });
+
+    await t3.open(first);
+    await ui.open({ timeout: 120_000 });
+    await ui.master.tap();
+    await screen.getByRole("button", "New preset").tap();
+    await screen.getByLabel("Preset name").fill("Shared delivery");
+    await screen.getByLabel("Finish renaming").tap();
+    await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.close();
+    await sharedPreset.waitFor();
+
+    await t3.open(second);
+    await off.waitFor();
+    await ui.open();
+    await ui.master.tap();
+    await screen.getByLabel(/Switch preset/i).tap();
+    await screen.getByText("Shared delivery", { exact: true }).tap();
+    await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.close();
+    await sharedPreset.waitFor();
+
+    await t3.open(first);
+    await sharedPreset.waitFor();
+    await ui.open();
+    await ui.mode("SDD");
+    await ui.close();
+
+    await t3.open(second);
+    await sharedPreset.waitFor();
+    await ui.open();
+    await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.close();
+    await browser.reload();
+    await ui.open({ timeout: 120_000 });
+    await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.close();
+    await sharedPreset.waitFor();
+    await ui.send("Plan in the second chat");
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
+    await expect(ui.blocks(CLEARED)).toHaveCount(0);
+
+    await t3.open(first);
+    await sharedPreset.waitFor();
+    await ui.open();
+    await expect(ui.choice("Mode", "SDD", true)).toHaveCount(1);
+    await ui.close();
+    await ui.send("Write the spec in the first chat");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(0);
+    await expect(ui.blocks(CLEARED)).toHaveCount(0);
+    await screen.getByText("second fixture turn complete", { exact: true }).waitFor();
+
+    await ui.open();
+    await ui.master.tap();
+    await ui.close();
+    await off.waitFor();
+    await ui.send("Continue without orchestration");
+    await expect(ui.blocks(CLEARED)).toHaveCount(1);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(CLEARED).filter({ hasText: SDD_BRIEF })).toHaveCount(0);
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(0);
+    await browser.reload();
+    await off.waitFor({ timeout: 120_000 });
+
+    await t3.open(second);
+    await sharedPreset.waitFor();
+    await ui.open();
+    await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.close();
+    await ui.send("Keep planning with the team");
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(2);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
+    await expect(ui.blocks(CLEARED)).toHaveCount(0);
+  },
+);
+
+test(
   "An SDD send refuses an edited protocol file, keeps the draft and leaves the file alone",
   WEB,
   async ({ t3, app, screen, browser }) => {
