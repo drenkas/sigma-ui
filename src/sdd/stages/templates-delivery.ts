@@ -1,5 +1,7 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
+// prettier-ignore
 export const EPIC_TEMPLATE = md`
 # Epic — <slug>
 
@@ -40,6 +42,7 @@ See [tracker.md](./tracker.md) for status. Machine contract: [tasks.json](../tas
 <!-- instruction: any spec §6 NFR / sad §11 constraint a task must not violate. -->
 `;
 
+// prettier-ignore
 export const TRACKER_TEMPLATE = md`
 # Tracker — <slug>
 
@@ -62,6 +65,7 @@ export const TRACKER_TEMPLATE = md`
 **Total:** <N> tasks, ~<P> person-days.
 `;
 
+// prettier-ignore
 export const TASK_TEMPLATE = md`
 ---
 id: T1
@@ -230,6 +234,7 @@ error branches. Behaviour is observable, not «handle gracefully». -->
 - [ ] lint + vet clean
 `;
 
+// prettier-ignore
 export const TASKS_JSON_TEMPLATE = md`
 {
   "slug": "<slug>",
@@ -249,6 +254,7 @@ export const TASKS_JSON_TEMPLATE = md`
 }
 `;
 
+// prettier-ignore
 export const TEST_PLAN_TEMPLATE = md`
 <!-- Template for the test-plan stage. -->
 <!-- Standard / full depth: write to docs/features/<slug>/test-plan.md (this whole file). -->
@@ -344,6 +350,7 @@ feature_size: "<XS|S|M|L|XL>"
 - On schedule / pre-release: <e2e, load — the heavier suites>.
 `;
 
+// prettier-ignore
 export const REVIEW_TEMPLATE = md`
 ---
 verdict: pending          # PASS | CHANGES REQUESTED | pending
@@ -400,6 +407,7 @@ be ✓ is a stage-1 finding. -->
 findings fixed / deferred / accepted: <n / n / n>.
 `;
 
+// prettier-ignore
 export const CHANGELOG_TEMPLATE = md`
 # Changelog — <slug>
 
@@ -423,6 +431,7 @@ someone who didn't write the feature. -->
 **Acceptance criteria delivered:** <AC-01 … AC-NN — the business outcomes now guaranteed>.
 `;
 
+// prettier-ignore
 export const PR_BODY_TEMPLATE = md`
 <!-- PR body scaffold. Forge-agnostic — same body for ¦gh pr create --body-file¦ or ¦glab mr create --description¦.
      Output for the user; only create the PR when the user explicitly asks. -->
@@ -464,6 +473,7 @@ export const PR_BODY_TEMPLATE = md`
 - Feature flag / config: <any>, or none.
 `;
 
+// prettier-ignore
 export const STATE_TEMPLATE = md`
 {
   "version": 1,

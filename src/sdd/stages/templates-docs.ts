@@ -1,5 +1,7 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
+// prettier-ignore
 export const IDEA_BRIEF_TEMPLATE = md`
 ---
 status: Draft
@@ -68,6 +70,7 @@ action | owner (or explicitly unassigned). Include unsupported facts and unconfi
 None identified is valid. Budget exhaustion or request for summary does not resolve anything. -->
 `;
 
+// prettier-ignore
 export const CONTEXT_TEMPLATE = md`
 ---
 status: Living
@@ -109,6 +112,7 @@ wins on conflict.
 - <out-of-scope concept · reason it's excluded>
 `;
 
+// prettier-ignore
 export const ARCHITECTURE_MAP_TEMPLATE = md`
 ---
 status: current
@@ -216,6 +220,7 @@ forbids edits, an in-flight migration, a deprecated pattern. Feeds spec §2 / SA
 If none, say "no authored architecture doc; this map is the current reference." -->
 `;
 
+// prettier-ignore
 export const SPEC_TEMPLATE = md`
 ---
 status: Draft
@@ -354,6 +359,7 @@ Tag each AC with its US-NN. Concurrent edge → add as AC-NNb, still in business
 - [ ] <question>? Default now: <...>. — owner: <name/role>, due: <date or stage>
 `;
 
+// prettier-ignore
 export const UX_FLOWS_TEMPLATE = md`
 ---
 status: draft            # draft | approved

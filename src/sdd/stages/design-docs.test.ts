@@ -28,7 +28,8 @@ describe("SDD design stages: ADR gate and SAD §9", () => {
     expect(adr).toContain("adr-zero");
     expect(adr).toContain("No ADR: <why>");
     expect(adr).toContain("CONCUR");
-    expect(adr).toContain("mandatory even with zero ADRs and zero waivers");
+    expect(adr).toContain("mandatory at every depth, also for a feature with no ADR file");
+    expect(adr).toContain("also when nothing scored 2+");
     expect(text("templates/sad.md")).toContain("No ADR: <why>");
   });
 

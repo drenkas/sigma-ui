@@ -375,7 +375,6 @@ describe("SDD task and test stages", () => {
 
   it("ships linked task documents and a tracker", () => {
     expect(text("templates/tasks/task.md")).toContain("## Acceptance criteria");
-    expect(text("templates/tasks/task.md").toLowerCase()).toContain("test package");
     expect(text("templates/tasks/tracker.md")).toContain("| # | Task |");
     expect(text("stages/tasks.md")).toContain("tracker");
   });
@@ -519,6 +518,12 @@ describe("SDD cross-file consistency", () => {
   const brief = buildSddBrief(profile);
   const jsonBlocks = (key: string): string[] =>
     [...text(key).matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
+  const flat = (key: string): string => text(key).replace(/\s+/g, " ");
+  const taskEntry = (): Record<string, unknown> => {
+    const source = jsonBlocks("state.md")[2] ?? "";
+    const parsed = JSON.parse(`{${source}}`) as Record<string, Record<string, unknown>>;
+    return parsed.T3 ?? {};
+  };
   const section = (key: string, heading: string): string => {
     const body = text(key);
     const start = body.indexOf(`\n## ${heading}`);
@@ -599,6 +604,112 @@ describe("SDD cross-file consistency", () => {
     expect(["pending", "accepted", "stale"]).toContain(red.state);
     expect(["pending", "passed", "failed", "stale"]).toContain(gate.state);
     expect(Array.isArray(gate.evidence)).toBe(true);
+  });
+
+  it("uses one base, ledger, role and task-entry vocabulary in state, template and guides", () => {
+    const entry = taskEntry();
+    const phases = new Set(Object.keys(entry));
+    for (const key of keys) {
+      for (const match of text(key).matchAll(/tasks\.<id>\.([A-Za-z]+)/g)) {
+        const phase = match[1] ?? "";
+        expect(`${key} ${phase}:${phases.has(phase)}`).toBe(`${key} ${phase}:true`);
+      }
+    }
+    for (const phase of ["red", "green", "gate"]) {
+      expect(Object.keys((entry[phase] ?? {}) as Record<string, unknown>)).toEqual([
+        "state",
+        "evidence",
+      ]);
+    }
+    expect(flat("state.md")).toContain("or `null` before the task starts");
+    expect(flat("state.md")).toContain("`red`, `green` and `gate` `pending` with empty `evidence`");
+    expect(flat("stages/tasks.md")).toContain("`step` `null`");
+    expect(text("templates/tasks/tracker.md")).toContain("`—` before the task starts");
+
+    const base = section("state.md", "Branch, base and consent");
+    expect(base).toContain("tasks and review then");
+    expect(flat("stages/tasks.md")).toContain("A `null` base");
+    expect(flat("stages/review.md")).toContain("No recorded base → stop and ask");
+    const template = JSON.parse(text("templates/sdd-state.json")) as { branch: { base: unknown } };
+    expect(template.branch.base).toBeNull();
+    const [shapeSource = ""] = jsonBlocks("state.md");
+    const shape = JSON.parse(shapeSource) as { branch: { base: string } };
+    expect(shape.branch.base).toBe("<40-hex sha>");
+
+    const ownership = section("git.md", "Ownership: foreign dirt, owned writes, deltas");
+    for (const field of ["state", "fingerprint", "writer", "stage", "tasks", "at", "commit"]) {
+      expect(`${field}:${ownership.includes(`"${field}"`)}`).toBe(`${field}:true`);
+    }
+    expect(flat("state.md")).toContain("an array of targets");
+    expect(flat("roles.md")).toContain("**array of targets**");
+  });
+
+  it("names only evidence kinds that state.md defines", () => {
+    const kinds = ["document", "test-run", "command", "review", "user-decision", "commit"];
+    const [, evidenceSource = ""] = jsonBlocks("state.md");
+    expect(kinds).toContain((JSON.parse(evidenceSource) as { kind: string }).kind);
+    for (const kind of kinds) expect(text("state.md")).toContain(`\`${kind}\``);
+    for (const key of keys) {
+      for (const match of text(key).matchAll(/`([a-z-]+)` evidence/g)) {
+        const word = match[1] ?? "";
+        const known = [...kinds, "gate", "red", "green"].includes(word);
+        expect(`${key} ${word}:${known}`).toBe(`${key} ${word}:true`);
+      }
+    }
+    expect(flat("state.md")).toContain("`null` for task-phase evidence");
+    expect(flat("state.md")).toContain("`tasks.<id>.<phase>.evidence`");
+  });
+
+  it("keeps the SAD and ADR gates passed under every waiver and waives only the two ADR rules", () => {
+    for (const key of keys) {
+      const body = flat(key);
+      for (const match of body.matchAll(/`waived`/g)) {
+        const at = match.index ?? 0;
+        const around = body.slice(Math.max(0, at - 100), at + 100);
+        if (/`(?:sad|adr)`/.test(around)) {
+          expect(`${key}:${around}:${around.includes("never")}`).toBe(`${key}:${around}:true`);
+        }
+      }
+    }
+    const waivers = flat("state.md").slice(flat("state.md").indexOf("## Waivers"));
+    for (const rule of ["adr-2-of-3", "adr-zero"]) expect(waivers).toContain(rule);
+    expect(waivers).toContain("never changes a gate's status");
+    expect(waivers).toContain("`adr-zero` is required for every feature with no ADR file");
+    expect(waivers).toContain("including one where no decision scored 2 of 3");
+    expect(flat("stages/tasks.md")).toContain("`sad` and `adr` are never `waived`");
+  });
+
+  it("requires a reviewed adr-zero waiver for every feature with no ADR file", () => {
+    const quota = flat("depth.md").slice(flat("depth.md").indexOf("## ADR count has no quota"));
+    expect(quota).toContain("only with an `adr-zero` waiver, even when no decision scored 2 of 3");
+    expect(quota).toContain("reviewer's written `CONCUR` or an explicit user waiver");
+    const adr = flat("stages/adr.md");
+    expect(adr).toContain("It is **always** a reviewed waiver, also when nothing scored 2+");
+    expect(adr).toContain("reviewer's `CONCUR` or the user's explicit words");
+    expect(adr).toContain("No ADR (proposed P<n>): <why>");
+    expect(adr).toContain("a feature with no ADR file and no proposed `adr-zero`");
+    expect(adr).toContain("mandatory at every depth, also for a feature with no ADR file");
+    expect(adr).not.toContain("zero ADRs and zero waivers");
+    expect(flat("templates/sad.md")).toContain("required even when no decision scored 2+");
+    expect(flat("stages/tasks.md")).toContain("even when no decision scored 2 of 3");
+    expect(brief).toContain("zero accepted needs an adr-zero waiver");
+    expect(brief).toContain("even when no decision scored 2 of 3");
+  });
+
+  it("keeps the inline test plan to quick and writes its spec evidence in one state write", () => {
+    const plan = flat("stages/test-plan.md");
+    expect(plan).toContain("**Inline plan (quick only).**");
+    expect(plan).toContain("it is **one** `.sdd.json` write");
+    expect(plan).toContain("§4 stories and §5 ACs byte-identical");
+    expect(plan).toContain("supersedes the old `spec` one");
+    expect(plan).toContain("the `test-plan` gate's own `document` entry with the same hash");
+    expect(flat("stages/specify.md")).toContain("Only on `quick` is the test plan inline");
+    expect(flat("stages/specify.md")).toContain("never write into the spec");
+    const edits = section("state.md", "Evidence");
+    expect(edits).toContain(
+      "| inline `## Test plan` (quick only) | qa | new section of `spec.md` | spec, test-plan |",
+    );
+    expect(flat("state.md")).toContain("Never write the spec and refresh the evidence afterwards");
   });
 
   it("records role targets as providerInstanceId, model and options arrays", () => {

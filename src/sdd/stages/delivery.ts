@@ -1,5 +1,7 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
+// prettier-ignore
 export const TASKS_MD = md`
 # Stage 11 — tasks (breakdown, task documents, tracker)
 
@@ -16,18 +18,22 @@ task.
 
 ## Gate
 
-The ¦spec¦, ¦sad¦ and ¦adr¦ gates are ¦passed¦ (¦waived¦ only where a stage file
-allows it). A **passed ¦adr¦ gate** is the requirement, not a number of ADR files:
-every SAD §9 decision that scored 2 of 3 is covered by an Accepted ADR or an
-explicit waiver, and with **zero** Accepted ADRs the gate stands only on a
-reviewer ¦CONCUR¦ or an explicit user waiver, both recorded ([adr](adr.md)).
+The ¦spec¦, ¦sad¦ and ¦adr¦ gates are ¦passed¦; ¦sad¦ and ¦adr¦ are never ¦waived¦;
+a waiver sits in ¦waivers[]¦ inside the passed gate. A **passed ¦adr¦ gate** is the
+requirement, not a number of ADR files: every SAD §9 decision that scored 2 of 3 is
+covered by an Accepted ADR or a recorded waiver, and with **zero** Accepted ADRs the
+gate stands only on the ¦adr-zero¦ waiver and the ¦No ADR: <why>¦ line, granted by a
+reviewer ¦CONCUR¦ or an explicit user waiver even when no decision scored 2 of 3
+([adr](adr.md)).
 Every optional stage that ran (sequences, data, contracts, screens) is ¦passed¦ or
 skipped with a recorded reason. Anything missing → stop and point at the producing
 stage. Read directly: spec §5 and §6, SAD §5, §6, §9 and §11, each Accepted ADR and
 waiver row, and when present ¦data-model.md¦, ¦contracts/¦, ¦screens.md¦.
 ¦target_surfaces¦ absent or empty → warn and treat as ¦[backend-service]¦; never
 emit ¦ui¦ tasks for an undeclared surface. ¦branch.base¦ must be recorded in
-¦.sdd.json¦ ([state](../state.md)); the lead bootstraps it at feature start.
+¦.sdd.json¦ ([state](../state.md)); the lead bootstraps it at feature start. A
+¦null¦ base (no git repo, no commit yet) → stop and ask which commit the feature
+started from, record the answer once.
 
 ## The rule for every task body
 
@@ -157,8 +163,9 @@ every spec §5 AC; 10. ¦tasks.json¦ matches the contract exactly (key set, enu
 ## Evidence and gate
 
 ¦document¦ evidence for ¦tasks.json¦, ¦tasks/¦ (every file: ¦hash¦ and ¦shapeHash¦,
-below), ¦review¦ evidence. Gate ¦tasks¦ → ¦passed¦. The lead creates ¦.sdd.json¦
-¦tasks.<id>¦ entries (step ¦—¦).
+below), ¦review¦ evidence. Gate ¦tasks¦ → ¦passed¦. The lead creates one ¦.sdd.json¦
+¦tasks.<id>¦ entry per task as [state](../state.md) §Task state defines: ¦step¦
+¦null¦ (¦—¦ in the tracker), ¦red¦, ¦green¦ and ¦gate¦ ¦pending¦ with no evidence.
 
 **Evidence stays true while statuses move.** ¦status¦ and ¦step¦ change all run
 long, so each file records ¦hash¦ (the file as is) and ¦shapeHash¦ (the file with the
@@ -192,6 +199,7 @@ Next: [test-plan](test-plan.md). Templates: [task](../templates/tasks/task.md),
 [tasks.json](../templates/tasks.json). Size and layers: [depth](../depth.md).
 `;
 
+// prettier-ignore
 export const TEST_PLAN_MD = md`
 # Stage 12 — test-plan (AC → test → test package)
 
@@ -274,8 +282,15 @@ only at ¦quick¦).
 
 ## Evidence and gate
 
-¦document¦ evidence for ¦test-plan.md¦ (or the spec when inline). Gate
-¦test-plan¦ → ¦passed¦.
+¦document¦ evidence for ¦test-plan.md¦. Gate ¦test-plan¦ → ¦passed¦.
+
+**Inline plan (quick only).** Adding ¦## Test plan¦ to ¦spec.md¦ is a sanctioned edit
+that moves two gates, so it is **one** ¦.sdd.json¦ write: check that nothing outside
+the new section changed (§4 stories and §5 ACs byte-identical), re-hash ¦spec.md¦,
+append a ¦document¦ entry that supersedes the old ¦spec¦ one (summary ¦sanctioned:
+inline test plan¦) and swap it into gate ¦spec¦, and append the ¦test-plan¦ gate's
+own ¦document¦ entry with the same hash. A spec write with the evidence refreshed
+afterwards leaves a stale gate in between.
 
 ## Commit
 
@@ -287,6 +302,7 @@ Next: [red](red.md). Template: [test plan](../templates/test-plan.md). Command
 detection: [commands](../commands.md). Trace consumer: [review](review.md).
 `;
 
+// prettier-ignore
 export const RED_MD = md`
 # Stage 13 — red (independent QA writes the failing test first)
 
@@ -419,6 +435,7 @@ Next: [green](green.md). Plan: [test-plan](test-plan.md). Commands:
 [commands](../commands.md).
 `;
 
+// prettier-ignore
 export const GREEN_MD = md`
 # Stage 14 — green (minimal code, tests frozen)
 
@@ -513,6 +530,7 @@ Next: [refactor-gate](refactor-gate.md). Previous: [red](red.md). Rules for who 
 write: [roles](../roles.md).
 `;
 
+// prettier-ignore
 export const REFACTOR_GATE_MD = md`
 # Stage 15 — refactor, gate, commit (per task)
 
@@ -610,9 +628,10 @@ Tasks may touch the same file. When a later task's delta includes a path in an
 earlier task's gate evidence, then after the later task's gate the lead re-runs the
 earlier task's recorded commands (its ¦acTrace¦ tests, through a fresh qa verifier
 when code changed). Green and every AC still asserted → refresh: a new ¦test-run¦
-evidence entry with the new hashes, ¦tasks.<id>.gate¦ pointing at it, status
-unchanged, committed history untouched. Red → the earlier task goes ¦review¦ / step
-¦GATE¦ with the reason, and the later task's commit waits for the user. Resume
+evidence entry with the new hashes that supersedes the old one, ¦tasks.<id>.gate¦
+swapping the old id for it, status unchanged, committed history untouched. Red →
+the earlier task goes ¦review¦ / step ¦GATE¦ with the reason, and the later task's
+commit waits for the user. Resume
 applies the same rule when a recorded path no longer matches: changed by a later
 SDD task (see ¦ownedWrites¦) → this procedure; changed by anyone else → surface it
 to the user, nothing is refreshed silently.
@@ -653,6 +672,7 @@ Next task: [red](red.md); when all tasks are done: [review](review.md).
 Commands: [commands](../commands.md). Tracker: [template](../templates/tasks/tracker.md).
 `;
 
+// prettier-ignore
 export const REVIEW_MD = md`
 # Stage 16 — review (fresh, read-only, whole feature)
 
@@ -786,6 +806,7 @@ Next: [ship](ship.md) — only when the user asks. Previous:
 [refactor-gate](refactor-gate.md). Template: [review](../templates/review.md).
 `;
 
+// prettier-ignore
 export const SHIP_MD = md`
 # Stage 17 — ship (explicit request only)
 
@@ -862,6 +883,7 @@ Previous: [review](review.md). Templates: [changelog](../templates/changelog.md)
 [PR body](../templates/pr-body.md).
 `;
 
+// prettier-ignore
 export const COMMANDS_MD = md`
 # Command detection (stack-agnostic)
 

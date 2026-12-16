@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
 /** Entry point read by the lead before anything else. */
@@ -130,7 +131,8 @@ For every stage:
 5. **Independent check** where the stage requires one (spec, SAD, tasks, review):
    a fresh read-only reviewer reports; you record and resolve with the user.
 6. **Record.** Add evidence (document hashes, test runs, reviewer reports, user
-   decisions), set the gate to ¦passed¦ or ¦waived¦, stage ¦done¦ or ¦skipped¦.
+   decisions), set the gate to ¦passed¦ (never ¦waived¦ for ¦sad¦ or ¦adr¦: a waiver is a
+   ¦waivers[]¦ entry inside a passed gate), stage ¦done¦ or ¦skipped¦.
    Record the writers' files in ¦ownedWrites¦. When this stage legitimately
    edited an earlier gate's document, supersede that evidence in the same write
    ([state.md](state.md) §Sanctioned edits).
@@ -199,11 +201,12 @@ route is specify → design → adr → tasks → test-plan → red → green �
 ## ADR count has no quota
 
 The number of ADRs follows the 2-of-3 rule in [adr](stages/adr.md), never a target,
-floor or ceiling; size does not set it. **Zero Accepted ADRs** is legal only when
-no decision scored 2 of 3, or when every such decision carries a waiver: a
-fresh reviewer's written ¦CONCUR¦ or an explicit user waiver, recorded in
-¦waivers¦ **and** in the SAD §9 row, with gates ¦sad¦ and ¦adr¦ ¦passed¦ (¦waived¦
-only for a user-waived rule). Silence is never a waiver.
+floor or ceiling; size does not set it. **Zero Accepted ADRs** is legal only with
+an ¦adr-zero¦ waiver, even when no decision scored 2 of 3: a fresh reviewer's
+written ¦CONCUR¦ or an explicit user waiver, recorded in ¦waivers¦ **and** as the
+SAD §9 line ¦No ADR: <why>¦. A decision that scored 2 of 3 without an ADR needs its
+own waiver the same way. Gates ¦sad¦ and ¦adr¦ are ¦passed¦ carrying these waivers,
+never ¦waived¦. Silence is never a waiver.
 
 ## Size
 
@@ -445,6 +448,8 @@ silently). Template: [templates/sdd-state.json](templates/sdd-state.json).
   adr, sequences, data, contracts, screens, tasks, test-plan, review, ship.
   ¦sad¦ and ¦adr¦ are both required before sequences. ¦selfCheck¦ holds the
   reported "N/N" string. ¦passed¦ needs at least one current evidence entry.
+  ¦waived¦ is reserved: no bundled stage sets it, and ¦sad¦ and ¦adr¦ are never
+  ¦waived¦ (their waivers sit in ¦waivers[]¦ inside a ¦passed¦ gate, §Waivers).
 - ¦roles.<role>¦: an array of targets ¦{ "providerInstanceId": "...", "model":
   "...", "options": { } }¦ as the user configured; ¦[]¦ means DEGRADED. Never
   edited silently.
@@ -504,6 +509,8 @@ resume and whenever the setup changes:
 
 - ¦kind¦: ¦document¦, ¦test-run¦, ¦command¦, ¦review¦ (reviewer report saved under
   ¦_review/¦), ¦user-decision¦ (verbatim quote), ¦commit¦.
+- ¦gate¦ is the gate the entry supports; ¦null¦ for task-phase evidence, where
+  ¦task¦ names the task and the id sits in ¦tasks.<id>.red¦, ¦green¦ or ¦gate¦.
 - ¦hash¦ is ¦git hash-object -- <path>¦ (or ¦shasum -a 256¦ outside git).
 - A ¦test-run¦ records ¦command¦, ¦exit¦, the failing line for RED or the pass
   summary for GREEN, the test files' hashes, an ¦acTrace¦ (¦[{ "ac", "path",
@@ -512,9 +519,9 @@ resume and whenever the setup changes:
   A task's gate evidence holds the union of its RED, GREEN and REFACTOR deltas:
   those are its **changed files**.
 - Evidence is never edited. A gate cites the **current** entries in
-  ¦gates.<id>.evidence¦; a corrected fact is a new entry whose ¦supersedes¦ names
-  the old id, and the gate's list swaps the old id for the new one. Resume
-  re-hashes only current entries.
+  ¦gates.<id>.evidence¦ and a task phase in ¦tasks.<id>.<phase>.evidence¦; a
+  corrected fact is a new entry whose ¦supersedes¦ names the old id, and the list
+  swaps the old id for the new one. Resume re-hashes only current entries.
 
 ### Status-bearing files: hash and shapeHash
 
@@ -547,10 +554,15 @@ the gate.
 |---|---|---|---|
 | status or step | lead | the status-bearing fields above | tasks (¦shapeHash¦) |
 | split, re-estimate, corrected inline slice | lead, with the user's approval | task files and ¦tasks.json¦; touched self-check items and the fresh review re-run if deps, ACs or a slice changed | tasks |
-| inline ¦## Test plan¦ (quick only) | qa | new section of ¦spec.md¦ | spec |
+| inline ¦## Test plan¦ (quick only) | qa | new section of ¦spec.md¦ | spec, test-plan |
 | review deferral | lead | a row in ¦spec.md¦ §8 with owner and due, no AC touched | spec |
 | ADR and waiver rows | architect, lead | ¦sad.md¦ §9 | sad |
 | test or package path corrected at RED | lead | test-plan row (package column only) | test-plan |
+
+The inline test plan moves two gates at once, so one ¦.sdd.json¦ write appends both
+¦document¦ entries for the new ¦spec.md¦ hash: the one superseding the old ¦spec¦
+entry and the ¦test-plan¦ gate's own. Never write the spec and refresh the evidence
+afterwards.
 
 Anything else is an **actual upstream change**: do not append superseding
 evidence; re-hash, mark the gate and everything downstream ¦stale¦ ([Invalidation
@@ -562,10 +574,13 @@ anything outside its region is treated as an actual change.
 ¦waivers[]¦ entries: ¦{ "id": "W1", "gate": "adr", "rule": "adr-2-of-3",
 "subject": "DEC-4-storage-shape", "grantedBy": "user" | "reviewer",
 "basis": "<verbatim user words, or review report path + hash>", "at": "...",
-"scope": "this decision only" }¦. A waiver is also written into the document it
-relaxes (for ADRs: the SAD §9 row). The only waivable rules are those a stage
-file says are waivable; floors in [depth.md](depth.md) are not. A reviewer waiver
-exists only if its written report says ¦CONCUR¦.
+"scope": "this decision only" }¦. A waiver of rule ¦adr-zero¦ has subject
+¦feature¦ and scope ¦this feature¦. A waiver is also written into the document it
+relaxes (for ADRs: the SAD §9 row or the ¦No ADR: <why>¦ line) and never changes a
+gate's status. The only waivable rules are ¦adr-2-of-3¦ and ¦adr-zero¦
+([adr](stages/adr.md)); floors in [depth.md](depth.md) are not. A reviewer waiver
+exists only if its written report says ¦CONCUR¦. ¦adr-zero¦ is required for every
+feature with no ADR file, including one where no decision scored 2 of 3.
 
 ## Task state
 
@@ -584,10 +599,14 @@ exists only if its written report says ¦CONCUR¦.
 }
 ¦¦¦
 
-- ¦step¦ ∈ SELECT, RED, GREEN, REFACTOR, GATE, REVIEW, COMMIT. The task ¦status¦
-  (¦todo¦ ¦in_progress¦ ¦blocked¦ ¦review¦ ¦done¦) lives in ¦tasks.json¦,
+- ¦step¦ ∈ SELECT, RED, GREEN, REFACTOR, GATE, REVIEW, COMMIT, or ¦null¦ before the
+  task starts (the tracker shows ¦—¦, the frontmatter an empty string). The task
+  ¦status¦ (¦todo¦ ¦in_progress¦ ¦blocked¦ ¦review¦ ¦done¦) lives in ¦tasks.json¦,
   ¦tasks/tracker.md¦ and the task frontmatter; the lead writes all three and
   ¦.sdd.json¦ in one go.
+- The tasks stage creates every entry with ¦step¦ ¦null¦, ¦red¦, ¦green¦ and ¦gate¦
+  ¦pending¦ with empty ¦evidence¦, empty ¦testPackages¦ and ¦testFiles¦, and
+  ¦commit¦ and ¦blockedReason¦ ¦null¦.
 - ¦red.state¦ and ¦green.state¦: ¦pending¦ ¦accepted¦ ¦stale¦. ¦gate.state¦:
   ¦pending¦ ¦passed¦ ¦failed¦ ¦stale¦. ¦evidence¦ lists the current evidence ids;
   "record evidence in ¦tasks.<id>.red¦" (or green, gate) means append the id there
@@ -612,7 +631,8 @@ detached: no commits). ¦branch.base¦ is the full sha of HEAD when the feature
 started: written **once**, never updated by a merge, a rebase, a resume or a new
 session. It is the start of the feature's diff (review diffs from ¦branch.base¦, never
 from a merge-base with some default branch).
-¦null¦ only outside a git repo or before the first commit. If it is no longer an
+¦null¦ only outside a git repo or before the first commit; tasks and review then
+stop and ask which commit the feature started from. If it is no longer an
 ancestor of HEAD, stop and ask. ¦branch.consent¦ is ¦null¦ or
 ¦{ "feature": "<slug>", "branch": "<name>", "grantedAt": "...", "quote": "..." }¦.
 Consent is valid only while ¦autoCommit¦ is true and both ¦feature¦ and ¦branch¦

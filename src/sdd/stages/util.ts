@@ -1,10 +1,6 @@
 /**
- * Markdown tag used by the bundled SDD protocol files.
- *
- * Protocol documents contain many backticks (inline code, fences). To keep the
- * TypeScript sources readable, the broken-bar character `¦` stands for one
- * backtick. The tag works on the raw template text, so backslashes survive and
- * no interpolation is allowed.
+ * Tag for the bundled protocol markdown: `¦` stands for one backtick, so fences and inline
+ * code stay readable in TypeScript. It reads the raw text; interpolation is not allowed.
  */
 export function md(strings: TemplateStringsArray, ...values: readonly never[]): string {
   void values;

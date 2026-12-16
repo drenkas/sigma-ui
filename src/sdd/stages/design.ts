@@ -1,5 +1,7 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
+// prettier-ignore
 export const DESIGN_MD = md`
 # Stage 5 — design (Software Architecture Document, Arc42, C4)
 
@@ -122,6 +124,7 @@ Next: [adr](adr.md). Template: [sad](../templates/sad.md),
 [deployment](../templates/deployment.md). Surface table: [depth](../depth.md).
 `;
 
+// prettier-ignore
 export const ADR_MD = md`
 # Stage 6 — ADR gate, SAD review and closure
 
@@ -173,8 +176,11 @@ Two rules are waivable; nothing else in this stage is:
 
 - ¦adr-2-of-3¦ — one decision scored 2+ and gets **no** ADR.
 - ¦adr-zero¦ — the feature has **no ADR file at all**, whether because no decision
-  scored 2+ or because every one that did is waived. §9 then carries the explicit
-  line ¦No ADR: <why>¦ above the waiver reasons. A silent empty §9 is a failed gate.
+  scored 2+ or because every one that did is waived. It is **always** a reviewed
+  waiver, also when nothing scored 2+: §9 carries the explicit line
+  ¦No ADR: <why>¦ above the waiver reasons, and the reason stands only on the
+  reviewer's ¦CONCUR¦ or the user's explicit words. A silent empty §9 is a failed
+  gate.
 
 A waiver is granted only by one of:
 
@@ -188,21 +194,25 @@ A waiver is granted only by one of:
 Process — **propose, review, then close**:
 
 1. The lead lists every **proposed** waiver (¦P1¦, ¦P2¦…) as a §9 row and in the
-   review brief. None is effective yet and no ¦waivers[]¦ entry exists.
+   review brief; a feature with no ADR file also proposes ¦adr-zero¦ as the line
+   ¦No ADR (proposed P<n>): <why>¦. None is effective yet and no ¦waivers[]¦ entry
+   exists.
 2. The reviewer answers each with ¦CONCUR¦ or ¦OBJECT¦. ¦OBJECT¦ means write the
    ADR, or the user waives in their own words.
 3. After every finding is resolved and the user is satisfied, the lead **closes
-   §9**: each granted proposal becomes ¦Waived (W<n>)¦ with one reason line naming
-   the report path and hash, or the user quote; ¦waivers[]¦ entries are written
-   with ¦rule¦, ¦subject¦, ¦grantedBy¦, ¦basis¦.
+   §9**: each granted proposal becomes ¦Waived (W<n>)¦ (the zero-ADR line becomes
+   ¦No ADR: <why>¦) with one reason line naming the report path and hash, or the
+   user quote; ¦waivers[]¦ entries are written with ¦rule¦, ¦subject¦,
+   ¦grantedBy¦, ¦basis¦.
 4. The closing edit touches only §9 and ¦updated_at¦. Any other change after the
    review needs a fresh review.
 
 The gates ¦sad¦ and ¦adr¦ are **never** set to ¦waived¦: a waiver relaxes one rule
 inside a gate that still **passes** — after the review and the user's go-ahead,
-carrying ¦waivers[]¦ and the §9 reason. The independent review is mandatory even
-with zero ADRs and zero waivers. A reviewer cannot waive silently and the lead
-cannot grant its own proposal.
+carrying ¦waivers[]¦ and the §9 reason. The independent review is mandatory at
+every depth, also for a feature with no ADR file, where it is what grants (or
+refuses) ¦adr-zero¦. A reviewer cannot waive silently and the lead cannot grant its
+own proposal.
 
 ## Steps
 
@@ -220,8 +230,8 @@ cannot grant its own proposal.
    and Neutral; links up to the spec, to the SAD §N, sideways to sibling ADRs.
 3. **Draft §9** from the decisions list: one row per ADR file and per considered
    decision (scores filled in), proposed waivers as ¦Proposed waiver (P<n>)¦ rows,
-   and ¦No ADR: <why>¦ when no ADR file exists. Every file has a row, every row a
-   file, an inline decision or a waiver reference.
+   and ¦No ADR (proposed P<n>): <why>¦ when no ADR file exists. Every file has a
+   row, every row a file, an inline decision or a waiver reference.
 4. **Fresh SAD review** — mandatory at every depth. Brief a review delegate: read
    ¦spec.md¦, ¦CONTEXT.md¦, ¦adr/¦ and ¦sad.md¦ from disk; probe F1–F6
    ([self-check.md](../self-check.md)). Design specifics: F5 floor = twelve
@@ -229,7 +239,8 @@ cannot grant its own proposal.
    complete; F6 = numbers in §10 absent from spec §6, strawman ADR options, a §2
    constraint contradicting the repo without an override note, a §6 participant
    outside the generic vocabulary, a §9 score the decision text contradicts, and
-   **any 2-of-3 decision with neither an ADR nor a proposed waiver**. Ask for
+   **any 2-of-3 decision with neither an ADR nor a proposed waiver**, and a feature
+   with no ADR file and no proposed ¦adr-zero¦. Ask for
    ¦CONCUR¦ or ¦OBJECT¦ on every proposed waiver. Provide the edits-log, decisions
    list and proposed waivers inline; the delegate reads everything else itself.
    Save the report as ¦_review/sad-<date>.md¦. Full also reviews each later design
@@ -253,7 +264,8 @@ decision never ships in a later stage without it.
 
 - every 2-of-3 decision has an Accepted ADR **or** a granted, recorded waiver
   (reviewer concurrence or user words), each visible in §9;
-- a feature with no ADR file has ¦No ADR: <why>¦ in §9 and an ¦adr-zero¦ waiver;
+- a feature with no ADR file has ¦No ADR: <why>¦ in §9 and an ¦adr-zero¦ waiver
+  (reviewer ¦CONCUR¦ or the user's words), also when no decision scored 2+;
 - ¦adr/¦ files and §9 rows correspond one to one (plus inline and waiver rows);
 - the review report is saved, every finding resolved or overridden, no proposal
   left open;
@@ -266,7 +278,8 @@ decision never ships in a later stage without it.
 2. every §9 row has three yes/no criteria and a score that matches them;
 3. every ADR: status ¦Accepted¦, decision-form title, ≥2 real options, drivers cited,
    Positive and Negative consequences, three links;
-4. every decision scored 2+ has an ADR or a waiver;
+4. every decision scored 2+ has an ADR or a waiver, and no ADR file means the
+   ¦No ADR: <why>¦ line plus an ¦adr-zero¦ waiver;
 5. every mermaid block in ¦sad.md¦ validates;
 6. no ¦<placeholder>¦ stubs in ¦sad.md¦ or ADRs;
 7. waiver ids in §9 equal ids in ¦.sdd.json¦ ¦waivers¦, each with a reason line;
@@ -295,6 +308,7 @@ Next: [sequences](sequences.md), or the next applicable stage per
 [ADR](../templates/adr.md), [SAD](../templates/sad.md).
 `;
 
+// prettier-ignore
 export const SEQUENCES_MD = md`
 # Stage 7 — sequences (SAD §6 runtime view)
 
@@ -384,6 +398,7 @@ Next: [data](data-model.md), or the next applicable stage per
 [sequence](../templates/sequence.md).
 `;
 
+// prettier-ignore
 export const DATA_MODEL_MD = md`
 # Stage 8 — data (data model and staged migrations)
 
@@ -482,6 +497,7 @@ Promotion happens in [green](green.md); tasks cite the staged pair in
 [tasks](tasks.md).
 `;
 
+// prettier-ignore
 export const CONTRACTS_MD = md`
 # Stage 9 — contracts (API, events, CLI, public API)
 
@@ -599,6 +615,7 @@ Next: [screens](screens.md) (UI surface) else [tasks](tasks.md). Previous:
 re-running this stage with the report open.
 `;
 
+// prettier-ignore
 export const SCREENS_MD = md`
 # Stage 10 — screens (screen manifest)
 

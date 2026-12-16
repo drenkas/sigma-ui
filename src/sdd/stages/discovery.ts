@@ -1,5 +1,7 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
+// prettier-ignore
 export const DISCOVERY_MD = md`
 # Stage 0 — discovery (architecture map)
 
@@ -114,6 +116,7 @@ Next: [interview](interview.md), or [specify](specify.md) when the idea is
 already settled. Templates: [architecture map](../templates/architecture-map.md).
 `;
 
+// prettier-ignore
 export const INTERVIEW_MD = md`
 # Stage 1 — interview (the lead talks to the user)
 
@@ -221,6 +224,7 @@ Next: [specify](specify.md). Template: [idea brief](../templates/idea-brief.md).
 Dialogue rules: [dialogue](../dialogue.md).
 `;
 
+// prettier-ignore
 export const SPECIFY_MD = md`
 # Stage 2 — specify
 
@@ -326,7 +330,8 @@ for the document check (¦NO_CONTESTED_DECISIONS¦ or resolved findings). Gate
 Sanctioned later edits of ¦spec.md¦ that tighten rather than change it — the
 [clarify](clarify.md) resolutions and the inline ¦## Test plan¦ on quick — append
 new ¦document¦ evidence and re-point gate ¦spec¦ in the same state write, so the
-superseded hash is never left in the gate.
+superseded hash is never left in the gate (the inline plan also writes the
+¦test-plan¦ gate's entry in that write, [test-plan](test-plan.md)).
 
 ## Commit
 
@@ -341,6 +346,7 @@ Next: [clarify](clarify.md) (or [ux](ux.md) / [design](design.md) when skipped, 
 [context](../templates/context.md).
 `;
 
+// prettier-ignore
 export const CLARIFY_MD = md`
 # Stage 3 — clarify (ambiguity sweep)
 
@@ -428,6 +434,7 @@ Next: [ux](ux.md) when the feature has a human-facing UI, else [design](design.m
 Previous: [specify](specify.md). Check classes: [self-check](../self-check.md).
 `;
 
+// prettier-ignore
 export const UX_MD = md`
 # Stage 4 — ux (user flows and screen inventory)
 

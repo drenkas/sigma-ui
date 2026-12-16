@@ -1,5 +1,7 @@
+/* oxlint-disable t3code/no-em-dash-copy -- agent-facing protocol text, upstream punctuation kept */
 import { md } from "./util";
 
+// prettier-ignore
 export const SAD_TEMPLATE = md`
 ---
 status: Draft
@@ -256,7 +258,8 @@ Participants: ui = <§5 container name>, service = <§5 container name>, data-st
      📌 Score 2/3 or 3/3 ⇒ an Accepted ADR. The only alternative is a reviewed waiver (reviewer
      CONCUR in the saved report, or the user's verbatim words) — proposed first, closed after the
      review and the user's go-ahead. No quota: zero ADRs is legal; then keep the table and add the
-     line «No ADR: <why>» plus an adr-zero waiver. The gates still pass — never «waived».
+     line «No ADR: <why>» plus an adr-zero waiver (reviewer CONCUR or the user's words), required
+     even when no decision scored 2+. The gates still pass — never «waived».
      📌 e.g. «0001 | Store content as a table of typed blocks | yes | yes | yes | 3/3 | ADR Accepted | §4». -->
 
 | # | Decision | Irreversible | Multi-module | Alternatives | Score | Outcome | Section |
@@ -330,6 +333,7 @@ Each top-3 goal from §1 expanded into a full scenario:
 | <e.g. domain invariant name> | <the rule, in plain language> |
 `;
 
+// prettier-ignore
 export const ADR_TEMPLATE = md`
 <!-- Format: MADR (Markdown Any Decision Record). -->
 <!-- Written by the adr stage when a decision crosses the blast-radius gate (2 of 3 criteria:
@@ -409,6 +413,7 @@ decision drivers above.>
 - Related ADR: <[[NNNN-other]] if any>
 `;
 
+// prettier-ignore
 export const DEPLOYMENT_TEMPLATE = md`
 ---
 status: Draft
@@ -459,6 +464,7 @@ flowchart TB
 - <Network policy / transport security / secrets management>
 `;
 
+// prettier-ignore
 export const SEQUENCE_TEMPLATE = md`
 <!-- Template for the sequences stage — embedded INLINE in docs/features/<slug>/sad.md §6 (Runtime view). -->
 <!-- One ### <flow name> block per critical flow. Participants are GENERIC placeholders — -->
@@ -541,6 +547,7 @@ sequenceDiagram
 Participants: client = <§5 container name>, message-bus = <§5 container name>, service = <§5 container name>, external-system = <§5 external system name>, data-store = <§5 container name>
 `;
 
+// prettier-ignore
 export const DATA_MODEL_TEMPLATE = md`
 ---
 status: Draft
@@ -606,6 +613,7 @@ uses (factory functions, fixtures, builders). NOT in migrations/. PII guard: exa
 - ¦<NewEntity>(...)¦ — <what it builds>.
 `;
 
+// prettier-ignore
 export const OPENAPI_TEMPLATE = md`
 # Template for the contracts stage — copied to docs/features/<slug>/contracts/openapi.yaml, then DERIVED:
 #   fields + constraints  ← data-model.md (every field traces to a column; copy maxLength/pattern/enum)
@@ -761,6 +769,7 @@ components:
         next_cursor: { type: [string, "null"], format: uuid }
 `;
 
+// prettier-ignore
 export const EVENTS_TEMPLATE = md`
 <!-- Template for the contracts stage — copied to docs/features/<slug>/contracts/events.md ONLY when the -->
 <!-- feature has async flows (a sad.md §6 sequence with a <message-bus> / <external-system> -->
@@ -824,6 +833,7 @@ maps to an enqueue/deliver message in a §6 diagram.
 - Validator: ¦<tool the repo already uses>¦ — detect it; do not assume one.
 `;
 
+// prettier-ignore
 export const API_SYNC_REPORT_TEMPLATE = md`
 # API sync report — <slug>
 
@@ -867,6 +877,7 @@ matching type/constraint — on a legal no-schema-change skip the origin reads
 - Deviation by ADR: <ADR-NNNN — which default>, or none.
 `;
 
+// prettier-ignore
 export const SCREENS_TEMPLATE = md`
 ---
 status: draft            # draft | approved

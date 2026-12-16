@@ -261,6 +261,9 @@ describe("buildSddBrief", () => {
     expect(full).toContain("ADRs have no quota");
     expect(full).toContain("reviewer's written CONCUR");
     expect(full).toContain("explicit user waiver in SAD §9");
+    expect(full).toContain("zero accepted needs an adr-zero waiver");
+    expect(full).toContain("even when no decision scored 2 of 3");
+    expect(full).toContain("Gates sad and adr pass carrying waivers, never waived");
   });
 
   it("collapses a multi-line name and label to one line and falls back when the name is blank", () => {
