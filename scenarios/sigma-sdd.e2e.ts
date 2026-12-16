@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario checks and edits the protocol files the app installs on disk.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 
 import type { Browser } from "@e2e-dev/web";
 import { expect, type Screen } from "e2e";
@@ -42,10 +43,10 @@ type StoredProfile = {
 async function readProtocol(project: string) {
   const directory = `${project}/.sigma/sdd/1`;
   const [core, manifestSource, coreInfo, manifestInfo] = await Promise.all([
-    readFile(`${directory}/core.md`, "utf8"),
-    readFile(`${directory}/manifest.json`, "utf8"),
-    stat(`${directory}/core.md`),
-    stat(`${directory}/manifest.json`),
+    NodeFSP.readFile(`${directory}/core.md`, "utf8"),
+    NodeFSP.readFile(`${directory}/manifest.json`, "utf8"),
+    NodeFSP.stat(`${directory}/core.md`),
+    NodeFSP.stat(`${directory}/manifest.json`),
   ]);
   const manifest = JSON.parse(manifestSource) as {
     readonly version: string;
@@ -61,7 +62,7 @@ async function readProtocol(project: string) {
 }
 
 const exists = (path: string) =>
-  stat(path).then(
+  NodeFSP.stat(path).then(
     () => true,
     () => false,
   );
@@ -164,7 +165,7 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     expect(files.manifest.version).toBe("1");
     expect(Object.keys(files.manifest.files)).toContain("core.md");
     expect(files.core.length).toBeGreaterThan(0);
-    const digest = createHash("sha256").update(files.core).digest("hex");
+    const digest = NodeCrypto.createHash("sha256").update(files.core).digest("hex");
     expect(files.manifest.files).toEqual(expect.objectContaining({ "core.md": digest }));
     return files;
   };
@@ -388,7 +389,7 @@ test(
     // The user edits a bundled file in place. Sigma must not overwrite it or send around it.
     const corePath = `${project}/.sigma/sdd/1/core.md`;
     const edited = `${first.core}\nLocal rule: keep this line.\n`;
-    await writeFile(corePath, edited);
+    await NodeFSP.writeFile(corePath, edited);
 
     const draft = "Plan the tasks";
     const composer = screen.getByTestId("composer-editor");
@@ -404,8 +405,8 @@ test(
     // Nothing went out, the draft is still in the composer and the edited file is untouched.
     await expect(composer).toContainText(draft);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
-    expect(await readFile(corePath, "utf8")).toBe(edited);
-    expect(await readFile(`${project}/.sigma/sdd/1/manifest.json`, "utf8")).toBe(
+    expect(await NodeFSP.readFile(corePath, "utf8")).toBe(edited);
+    expect(await NodeFSP.readFile(`${project}/.sigma/sdd/1/manifest.json`, "utf8")).toBe(
       first.manifestSource,
     );
   },

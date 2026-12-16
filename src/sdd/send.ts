@@ -1,41 +1,12 @@
 /**
- * What the composer must settle before it dispatches a normal SDD message: which checkout the
- * thread runs in, and that the bundled SDD protocol is installed there. The composer calls
- * `planSddSend` right after it knows the message text and the team setup, and
- * `installSddProtocolForSend` after every other validation, just before anything is uploaded,
- * declined or cleared. Both resolve to a value; neither throws, so a failure can only stop the send
- * with the draft intact.
- *
- * Only a send that will carry the SDD brief is touched. Team and Off sends, provider commands such
- * as `/compact`, text that already holds a `<sigma_context>` block, and approval feedback (which
- * goes to the pending approval as bare text, never as a turn with a brief) get `{ kind: "none" }`.
- * What counts as a provider command is T3's own rule: a message with attachments, or one that
- * starts with a path such as `/src/a.ts needs review`, is a normal message.
- *
- * The cwd is never guessed. It is the thread's own worktree when it has one, otherwise the project
- * root of the thread's own environment; a case where neither is the checkout the turn will run in
- * is refused instead of falling back to the wrong folder:
- *
- * - several models: each would get its own worktree, and the lead is a single thread;
- * - a multi-folder task capsule: there is no single checkout to install into;
- * - a thread that is about to get a worktree (or waits for one to finish setting up): the folder
- *   does not exist yet, and the project root is not where the turn will run;
- * - a "No project" scratch draft: the server gives the thread its own folder when the first
- *   message is sent, so the scratch root is not where the turn will run either;
- * - a project, thread and send on different environments.
- *
- * Queued sends need nothing extra. A message queued behind a running turn, a steer or a restart
- * is installed for here, at send time, because the server runs it later in the same checkout; the
- * install is idempotent and never rewrites a differing file, so it is safe beside the running turn.
- *
- * The install is a wait, and the composer can change under it: the model, runtime or permissions
- * picked, the draft, the SDD setup (auto-commit included). `installSddProtocolWatched` reports
- * any of that as `changed`, and the composer then stops with the draft intact instead of sending
- * what it built before the wait.
- *
- * This module imports nothing heavy at load time. The installer and the bundled protocol files are
- * imported on first use, so an app that never sends SDD never loads them.
+ * Settles where a normal SDD send runs and installs the bundled protocol there; neither step throws.
+ * The cwd is never guessed: the thread's worktree, else its own project root, else the send is
+ * blocked. The installer is imported on first use so apps that never send SDD never load it.
  */
+
+import { msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
 
 import { withSigmaContext } from "../context";
 
@@ -166,7 +137,7 @@ export async function loadSddInstaller(): Promise<SddInstaller> {
 }
 
 function reasonOf(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : "Unknown error.";
+  return error instanceof Error && error.message ? error.message : m(msg("Unknown error."));
 }
 
 /**
@@ -205,14 +176,9 @@ export type SddInstallOutcome =
   | { readonly kind: "changed" };
 
 /**
- * `installSddProtocolForSend` under a watch that covers the whole wait, loading the installer
- * included. `watch` starts it and returns the function that stops it and reports what happened;
- * it is always stopped, even if the install throws. `changed` is asked once the install is back
- * and covers what the watch cannot see: the draft's content and pending attachments, and the SDD
- * setup read again (`sddSetupUnchanged`), whose auto-commit setting is part of the brief.
- *
- * An install error wins over `changed`: the draft is intact either way, and the person should
- * learn that the protocol is not in place.
+ * `installSddProtocolForSend` under a watch that is always stopped, loading included. `changed`
+ * is asked after the install for what the watch cannot see: the draft, attachments and the SDD
+ * setup. An install error wins over `changed`, so the protocol's absence is always reported.
  */
 export async function installSddProtocolWatched(
   input: {

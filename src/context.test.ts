@@ -32,6 +32,10 @@ function profile(name = "Spec flow", depth: "quick" | "full" = "full"): SddProfi
 const BRIEF = buildSddBrief(profile());
 const OTHER_BRIEF = buildSddBrief(profile("Other flow", "quick"));
 const MARKER = "<sigma_context>";
+const CLEARED = "Stop using the previous Sigma team and capsule for this thread.";
+const SDD_ENDED = "The previous SDD setup, its reminder and its task no longer apply.";
+const CLEARED_SDD = `${CLEARED} ${SDD_ENDED}`;
+const PATH = "/src/a.ts needs review";
 
 /** Sends `texts` in order, the way the composer does, each seeing the earlier user messages. */
 function thread(
@@ -95,7 +99,7 @@ describe("SDD sends", () => {
     // A previous user message that carries only a reminder-shaped tail still gets the full setup.
     const reminderOnly: Message = {
       role: "user",
-      text: `Old${"\n\n"}${MARKER}\n${SDD_CONTEXT_REMINDER}\n</sigma_context>`,
+      text: `Old\n\n${MARKER}\n${SDD_CONTEXT_REMINDER}\n</sigma_context>`,
     };
     const { context } = splitSigmaContext(
       withSigmaContext("Go", [reminderOnly, reminderOnly], BRIEF, "C", true),
@@ -199,9 +203,7 @@ describe("detach and switching with SDD", () => {
     expect(sdd1).toContain(BRIEF);
     expect(sdd2).toContain(BRIEF);
     const detached = send("Three", "", undefined, true);
-    expect(splitSigmaContext(detached).context).toBe(
-      "Stop using the previous Sigma team and capsule for this thread.",
-    );
+    expect(splitSigmaContext(detached).context).toBe(CLEARED_SDD);
     expect(send("Four", "", undefined, true)).toBe("Four");
     const back = send("Five", BRIEF, "C", true);
     expect(back).toContain(BRIEF);
@@ -229,6 +231,97 @@ describe("detach and switching with SDD", () => {
     expect(team).toContain("Review team");
     expect(sdd).toContain(BRIEF);
     expect(sdd?.endsWith(`${SDD_CONTEXT_REMINDER}\n</sigma_context>`)).toBe(true);
+  });
+});
+
+describe("leaving SDD with a message that looks like a command", () => {
+  const afterSdd = (): Message[] => [
+    { role: "user", text: withSigmaContext("Build", [], BRIEF, "C", true) },
+    { role: "assistant", text: "ok" },
+  ];
+
+  it("clears SDD by name for a leading path, whether SDD is switched off or left on", () => {
+    for (const sdd of [false, true]) {
+      const sent = withSigmaContext(PATH, afterSdd(), "", undefined, sdd);
+      expect(blocks(sent), String(sdd)).toBe(1);
+      const { text, context } = splitSigmaContext(sent);
+      expect(text).toBe(PATH);
+      expect(context).toBe(CLEARED_SDD);
+      expect(context?.startsWith("Stop using the previous Sigma team")).toBe(true);
+      expect(context).toContain("SDD");
+      expect(context).not.toContain(BRIEF);
+    }
+  });
+
+  it("replaces SDD with Team in one block that names SDD and drops the brief", () => {
+    const sent = withSigmaContext(PATH, afterSdd(), "Review team", "Brief");
+    expect(blocks(sent)).toBe(1);
+    const { text, context } = splitSigmaContext(sent);
+    expect(text).toBe(PATH);
+    expect(context).toContain("This replaces the previous Sigma setup.");
+    expect(context).toContain(SDD_ENDED);
+    expect(context).toContain("Only the team and task below apply.");
+    expect(context).toContain("Review team");
+    expect(context).not.toContain(BRIEF);
+    expect(context).not.toContain(SDD_CONTEXT_REMINDER);
+  });
+
+  it("replaces SDD with a capsule alone in one block that names SDD", () => {
+    const sent = withSigmaContext(PATH, afterSdd(), "", "Only capsule");
+    expect(blocks(sent)).toBe(1);
+    const { context } = splitSigmaContext(sent);
+    expect(context).toContain(SDD_ENDED);
+    expect(context).toContain("Only capsule");
+    expect(context).not.toContain(BRIEF);
+  });
+
+  it("clears for attachments even when the text is a real command", () => {
+    const sent = withSigmaContext("/compact", afterSdd(), "", undefined, false, 1);
+    expect(blocks(sent)).toBe(1);
+    expect(splitSigmaContext(sent).text).toBe("/compact");
+    expect(splitSigmaContext(sent).context).toBe(CLEARED_SDD);
+  });
+
+  it("keeps real commands as typed and clears on the next normal send", () => {
+    const history = afterSdd();
+    for (const text of ["/compact", "  /model gpt", "/review\nthe diff"]) {
+      expect(withSigmaContext(text, history, "", undefined, false), text).toBe(text);
+      expect(withSigmaContext(text, history, "Review team", "Brief"), text).toBe(text);
+    }
+    history.push({ role: "user", text: "/compact" }, { role: "assistant", text: "ok" });
+    const next = withSigmaContext("Then a question", history, "", undefined);
+    expect(splitSigmaContext(next).context).toBe(CLEARED_SDD);
+  });
+
+  it("dedups the clear and the replacement after they were sent once", () => {
+    const [clearOnce, clearTwice, clearPath] = thread(
+      ["Just a question", "Another", PATH],
+      () => ["", undefined, false],
+      afterSdd(),
+    );
+    expect(splitSigmaContext(clearOnce ?? "").context).toBe(CLEARED_SDD);
+    expect(clearTwice).toBe("Another");
+    expect(clearPath).toBe(PATH);
+
+    const [team, teamAgain, teamPath] = thread(
+      [PATH, "Next", PATH],
+      () => ["Review team", "Brief", false],
+      afterSdd(),
+    );
+    expect(blocks(team ?? "")).toBe(1);
+    expect(teamAgain).toBe("Next");
+    expect(teamPath).toBe(PATH);
+  });
+
+  it("restores SDD in full after leaving it with a path", () => {
+    const [left, back] = thread(
+      [PATH, "Again"],
+      (i) => (i === 0 ? ["", undefined, false] : [BRIEF, "C", true]),
+      afterSdd(),
+    );
+    expect(splitSigmaContext(left ?? "").context).toBe(CLEARED_SDD);
+    expect(back).toContain(BRIEF);
+    expect(back?.endsWith(`${SDD_CONTEXT_REMINDER}\n</sigma_context>`)).toBe(true);
   });
 });
 
@@ -280,16 +373,15 @@ describe("non-SDD sends are unchanged", () => {
     expect(withSigmaContext("/compact", [], "Review team", "Brief", false, 1)).toBe("/compact");
   });
 
-  it("keeps a leading path as typed when detaching, as before", () => {
+  it("keeps a leading path as typed when detaching a Team that never involved SDD", () => {
     const history: Message[] = [
-      { role: "user", text: withSigmaContext("Build", [], BRIEF, "C", true) },
+      { role: "user", text: withSigmaContext("Build", [], "Review team", "Brief") },
     ];
-    expect(withSigmaContext("/src/a.ts needs review", history, "", undefined, true)).toBe(
-      "/src/a.ts needs review",
-    );
-    expect(withSigmaContext("/src/a.ts needs review", history, "", undefined)).toBe(
-      "/src/a.ts needs review",
-    );
+    for (const sdd of [false, true]) {
+      expect(withSigmaContext("/src/a.ts needs review", history, "", undefined, sdd)).toBe(
+        "/src/a.ts needs review",
+      );
+    }
   });
 
   it("ignores sdd when there is no context and when the previous setup was SDD", () => {
