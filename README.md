@@ -124,13 +124,13 @@ Try sending this as an ordinary chat message in the capsule.
 
 The lead receives the selected models and instructions. With a team on, the lead only plans and orchestrates. It is told not to edit code or search files and the web itself, to delegate that work and ask for short summaries, and to start new chats when a separate line of work needs one. It starts independent tasks in parallel, including several children for one role, reusing a model when there are more parts than models. Children that edit files alongside other children run in their own worktree. Each one commits, merges the lead’s branch into its own, fast-forwards the lead’s branch, then removes its worktree and branch. A worktree starts from the last commit, so commit changes the children need first. Actual delegation depends on the lead’s access to T3’s `delegate_task` tool and the selected providers.
 
-Presets are saved locally per environment. Editing a preset’s roles, members, effort or instructions affects every chat using it on that device. A chat’s explicit choice, including **Off**, takes priority over the capsule team, then **Default team for this project**. An explicit **Off** overrides those inherited choices for that chat only.
+Presets are saved locally per environment. Editing a preset’s roles, members, effort or instructions affects every chat using it on that device. A chat’s explicit choice, including **Off**, takes priority over the capsule team, then **Default preset for this project** (formerly **Default team for this project**). An explicit **Off** overrides those inherited choices for that chat only.
 
 ### SDD mode
 
 **Orchestration → Mode** switches between **Team** and **SDD** (spec-driven development). SDD is a separate mode that uses the same presets and the same model, effort and lead-composer controls.
 
-The **Team**, **SDD** or **Off** choice is local to the chat you are in. Changing the mode never changes another chat or the shared preset. A profile’s mode stays the legacy default, **Team** for existing profiles, until you choose one for a chat. Choosing **Off** in a chat overrides anything it would inherit. Turning orchestration back on in that chat restores the mode it already had.
+The **Team**, **SDD** or **Off** choice is local to the chat you are in. Changing the mode never changes another chat or the shared preset. A preset’s stored mode is kept as its default, including **SDD** for a legacy preset saved with it, and a preset with no stored mode defaults to **Team**. That default applies until you choose a mode for a chat, and a choice made in one chat affects only that chat. Choosing **Off** in a chat overrides anything it would inherit. Turning orchestration back on in that chat restores the mode it already had.
 
 A preset’s roles, members, effort and instructions, and the SDD depth, document language and auto-commit settings, stay shared. Changing them affects every chat that uses the preset.
 
@@ -198,7 +198,7 @@ Use a workflow when the same steps should run in a fixed order. Each agent recei
 
 ![Team workflow named checkout-review with two ordered steps and approval enabled](docs/screenshots/workflow.webp)
 
-Workflow export works for **Team** presets only. The saved workflow keeps a copy of the models and instructions. Later preset edits leave it unchanged.
+Workflow export works for **Team** presets only. It filters by the preset’s default mode, not by a chat’s choice, so a legacy preset whose default is **SDD** stays excluded even if a chat overrides it to **Team**. The saved workflow keeps a copy of the models and instructions. Later preset edits leave it unchanged.
 
 ## Updates
 
