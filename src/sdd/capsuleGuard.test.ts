@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type CapsuleSendState,
+  type CapsuleSendTarget,
   type CapsuleWaitOutcome,
   capsuleSendUnchanged,
+  capsuleTargetChange,
   capsuleTeamId,
   waitForCapsuleWatched,
 } from "./capsuleGuard";
@@ -104,6 +106,97 @@ describe("capsuleSendUnchanged", () => {
     expect(capsuleSendUnchanged(state({ brief: BRIEF }), state(error), false)).toBe(false);
     expect(capsuleSendUnchanged(state(error), state({ brief: BRIEF }), false)).toBe(false);
     expect(capsuleSendUnchanged(state(error), state(error), false)).toBe(false);
+  });
+});
+
+const TARGET: CapsuleSendTarget = {
+  environmentId: "environment-1",
+  projectId: "project-a",
+  workspaceRoot: "/work/a",
+  worktreePath: null,
+  groupId: "group-1",
+  draftGroupId: null,
+  draftWorkspaceMode: null,
+};
+
+describe("capsuleTargetChange", () => {
+  it("is the same for an identical target, with or without a group or worktree", () => {
+    expect(capsuleTargetChange(TARGET, { ...TARGET })).toBe("same");
+    const plain = { ...TARGET, groupId: null };
+    expect(capsuleTargetChange(plain, { ...plain })).toBe("same");
+    const worktree = { ...TARGET, worktreePath: "/work/a-wt" };
+    expect(capsuleTargetChange(worktree, { ...worktree })).toBe("same");
+  });
+
+  it("reports a chat moved from project A to project B, even into the same folder name", () => {
+    expect(capsuleTargetChange(TARGET, { ...TARGET, projectId: "project-b" })).toBe("place");
+    expect(
+      capsuleTargetChange(TARGET, {
+        ...TARGET,
+        projectId: "project-b",
+        workspaceRoot: "/work/b",
+      }),
+    ).toBe("place");
+  });
+
+  it("reports a project folder or worktree that is not the one the send was built for", () => {
+    expect(capsuleTargetChange(TARGET, { ...TARGET, workspaceRoot: "/work/a-moved" })).toBe(
+      "place",
+    );
+    expect(capsuleTargetChange(TARGET, { ...TARGET, worktreePath: "/work/a-wt" })).toBe("place");
+    const worktree = { ...TARGET, worktreePath: "/work/a-wt" };
+    expect(capsuleTargetChange(worktree, { ...worktree, worktreePath: null })).toBe("place");
+  });
+
+  it("reports an inherited group that was removed, replaced or newly joined", () => {
+    expect(capsuleTargetChange(TARGET, { ...TARGET, groupId: null })).toBe("group");
+    expect(capsuleTargetChange(TARGET, { ...TARGET, groupId: "group-2" })).toBe("group");
+    expect(capsuleTargetChange({ ...TARGET, groupId: null }, TARGET)).toBe("group");
+  });
+
+  it("accepts an unchanged new draft and rejects changes to its routing or group", () => {
+    const draft = {
+      ...TARGET,
+      groupId: null,
+      draftGroupId: "group-1",
+      draftWorkspaceMode: "local",
+    };
+    expect(capsuleTargetChange(draft, { ...draft })).toBe("same");
+    expect(capsuleTargetChange(draft, { ...draft, draftGroupId: null })).toBe("group");
+    expect(capsuleTargetChange(draft, { ...draft, groupId: "group-1" })).toBe("group");
+    expect(capsuleTargetChange(draft, { ...draft, environmentId: "environment-2" })).toBe("place");
+    expect(capsuleTargetChange(draft, { ...draft, draftWorkspaceMode: "worktree" })).toBe("place");
+  });
+
+  it("reports a place change before a group change when both moved", () => {
+    expect(capsuleTargetChange(TARGET, { ...TARGET, projectId: "project-b", groupId: null })).toBe(
+      "place",
+    );
+  });
+
+  it("reports a thread, draft or project that is gone, and never trusts nothing", () => {
+    expect(capsuleTargetChange(TARGET, null)).toBe("gone");
+    expect(capsuleTargetChange(TARGET, undefined)).toBe("gone");
+  });
+
+  it("is caught by a wait that sees the move while it is in flight", async () => {
+    let live: CapsuleSendTarget | null = { ...TARGET };
+    const moved = async (to: CapsuleSendTarget | null) => {
+      live = { ...TARGET };
+      return await waitForCapsuleWatched({
+        watch: () => () => "ready",
+        wait: async () => {
+          await Promise.resolve();
+          live = to;
+          return "installed";
+        },
+        changed: () => capsuleTargetChange(TARGET, live) !== "same",
+      });
+    };
+    expect(await moved({ ...TARGET, projectId: "project-b" })).toEqual({ kind: "changed" });
+    expect(await moved({ ...TARGET, groupId: null })).toEqual({ kind: "changed" });
+    expect(await moved(null)).toEqual({ kind: "changed" });
+    expect(await moved({ ...TARGET })).toEqual({ kind: "ready", value: "installed" });
   });
 });
 

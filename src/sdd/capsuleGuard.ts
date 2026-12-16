@@ -44,6 +44,51 @@ export function capsuleSendUnchanged(
   return a.brief === b.brief && (a.teamId ?? null) === (b.teamId ?? null);
 }
 
+/**
+ * Where a send lands, as the thread and project stores report it: the project it belongs to, the
+ * folder it runs in and the group it inherits a capsule from. Read by thread identity, never from
+ * the props a send was started with.
+ */
+export interface CapsuleSendTarget {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly workspaceRoot: string;
+  readonly worktreePath: string | null;
+  readonly groupId: string | null;
+  readonly draftGroupId: string | null;
+  readonly draftWorkspaceMode: string | null;
+}
+
+/** What differs between the target a send was built for and the live one. */
+export type CapsuleTargetChange =
+  | "same"
+  /** The thread, draft or its project no longer exists. */
+  | "gone"
+  /** Another project, project folder or worktree: the capsule, team and protocol are not its own. */
+  | "place"
+  /** Another group, or none: the capsule the chat inherits is not the one the send carries. */
+  | "group";
+
+/** `undefined` and `null` both mean there is nothing to compare, which is never unchanged. */
+export function capsuleTargetChange(
+  sent: CapsuleSendTarget,
+  live: CapsuleSendTarget | null | undefined,
+): CapsuleTargetChange {
+  if (!live) return "gone";
+  if (
+    sent.environmentId !== live.environmentId ||
+    sent.projectId !== live.projectId ||
+    sent.workspaceRoot !== live.workspaceRoot ||
+    sent.worktreePath !== live.worktreePath ||
+    sent.draftWorkspaceMode !== live.draftWorkspaceMode
+  ) {
+    return "place";
+  }
+  return sent.groupId === live.groupId && sent.draftGroupId === live.draftGroupId
+    ? "same"
+    : "group";
+}
+
 export type CapsuleWaitOutcome<T> =
   /** The wait is over, nothing the send was built from changed, and `value` is what it gave. */
   | { readonly kind: "ready"; readonly value: T }
