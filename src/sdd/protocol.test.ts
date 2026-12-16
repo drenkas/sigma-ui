@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import type { TeamRole } from "../teams/teams";
 import {
-  SDD_ARTIFACT_LANGUAGES,
-  SDD_DEFAULT_SETTINGS,
-  SDD_DEPTHS,
+  buildSddBrief,
+  DEFAULT_SDD_SETTINGS,
+  SDD_CONTEXT_REMINDER,
+  SDD_ROLE_IDS,
+  type SddProfile,
+} from "./profile";
+import {
   SDD_GATE_IDS,
   SDD_ENTRY_FILE,
   SDD_PROTOCOL_FILES,
-  SDD_ROLES,
   SDD_STAGE_IDS,
   SDD_STATE_VERSION,
   sddStatePath,
@@ -154,7 +158,7 @@ describe("SDD protocol bundle", () => {
     expect(notice).toContain("genkovich/sdd");
     expect(notice).toContain("b7e1e6e");
     expect(notice).toContain("Permission is hereby granted, free of charge");
-    expect(notice).toContain("THE SOFTWARE IS PROVIDED \"AS IS\"");
+    expect(notice).toContain('THE SOFTWARE IS PROVIDED "AS IS"');
     expect(text("core.md")).toContain("NOTICE.md");
   });
 });
@@ -183,16 +187,6 @@ describe("SDD routing and stage files", () => {
     ]);
     expect(SDD_GATE_IDS).toContain("sad");
     expect(SDD_GATE_IDS).toContain("adr");
-    expect(SDD_ROLES).toEqual([
-      "analyst",
-      "architect",
-      "planner",
-      "research",
-      "workers",
-      "ui",
-      "qa",
-      "review",
-    ]);
   });
 
   it("core.md routes the lead to every stage file in order", () => {
@@ -222,7 +216,14 @@ describe("SDD routing and stage files", () => {
       expect(`${key}:${at > last}`).toBe(`${key}:true`);
       last = at;
     }
-    for (const key of ["state.md", "depth.md", "roles.md", "git.md", "dialogue.md", "self-check.md"]) {
+    for (const key of [
+      "state.md",
+      "depth.md",
+      "roles.md",
+      "git.md",
+      "dialogue.md",
+      "self-check.md",
+    ]) {
       expect(core).toContain(key);
     }
     expect(core.toLowerCase()).toContain("lead");
@@ -417,9 +418,6 @@ describe("SDD task and test stages", () => {
 
 describe("SDD settings, roles and state", () => {
   it("documents depth, artifact language and autoCommit and never drops the floors", () => {
-    expect(SDD_DEPTHS).toEqual(["quick", "standard", "full"]);
-    expect(SDD_ARTIFACT_LANGUAGES).toEqual(["en", "uk"]);
-    expect(SDD_DEFAULT_SETTINGS).toEqual({ depth: "standard", artifactLanguage: "en", autoCommit: false });
     const core = text("core.md");
     for (const token of ["depth", "quick", "standard", "full", "artifactLanguage", "autoCommit"]) {
       expect(`${token}:${core.includes(token)}`).toBe(`${token}:true`);
@@ -432,7 +430,7 @@ describe("SDD settings, roles and state", () => {
 
   it("defines roles, read-only reviewers and a lead that records", () => {
     const roles = text("roles.md");
-    for (const role of SDD_ROLES) expect(`${role}:${roles.includes(role)}`).toBe(`${role}:true`);
+    for (const role of SDD_ROLE_IDS) expect(`${role}:${roles.includes(role)}`).toBe(`${role}:true`);
     expect(roles.toLowerCase()).toContain("read-only");
     expect(roles.toLowerCase()).toContain("one writer at a time");
     expect(roles.toLowerCase()).toContain("data");
@@ -456,7 +454,7 @@ describe("SDD settings, roles and state", () => {
     expect(state.evidence).toEqual([]);
     expect(state.waivers).toEqual([]);
     expect(state.branch.consent).toBeNull();
-    expect(state.settings).toEqual({ ...SDD_DEFAULT_SETTINGS });
+    expect(state.settings).toEqual({ ...DEFAULT_SDD_SETTINGS });
     expect(Object.keys(state.commands)).toEqual(["unit", "integration", "lint", "vet", "build"]);
   });
 
@@ -487,7 +485,15 @@ describe("SDD git policy", () => {
 
   it("forbids destructive Git actions and unrequested publishing", () => {
     const body = git();
-    for (const token of ["git add -A", "reset", "clean", "stash", "rebase", "push", "--no-verify"]) {
+    for (const token of [
+      "git add -A",
+      "reset",
+      "clean",
+      "stash",
+      "rebase",
+      "push",
+      "--no-verify",
+    ]) {
       expect(`${token}:${body.includes(token)}`).toBe(`${token}:true`);
     }
     expect(body.toLowerCase()).toContain("never");
@@ -498,5 +504,219 @@ describe("SDD git policy", () => {
     expect(git().toLowerCase()).toContain("lead only");
     expect(text("roles.md")).toMatch(/git commands that change anything/);
     expect(text("git.md").toLowerCase()).toContain("delegates never");
+  });
+});
+
+describe("SDD cross-file consistency", () => {
+  const stageGuide = (stage: string): string =>
+    `stages/${stage === "data" ? "data-model" : stage === "gate" ? "refactor-gate" : stage}.md`;
+  const off: TeamRole = { enabled: false, members: [], instructions: "" };
+  const profile: SddProfile = {
+    name: "Spec flow",
+    roles: Object.fromEntries(SDD_ROLE_IDS.map((roleId) => [roleId, off])) as SddProfile["roles"],
+    sdd: DEFAULT_SDD_SETTINGS,
+  };
+  const brief = buildSddBrief(profile);
+  const jsonBlocks = (key: string): string[] =>
+    [...text(key).matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
+  const section = (key: string, heading: string): string => {
+    const body = text(key);
+    const start = body.indexOf(`\n## ${heading}`);
+    expect(`${key} ${heading}:${start > -1}`).toBe(`${key} ${heading}:true`);
+    const next = body.indexOf("\n## ", start + 1);
+    return body.slice(start, next === -1 ? undefined : next);
+  };
+
+  it("maps every stage id to its guide, with data and gate under their own names", () => {
+    expect(stageGuide("data")).toBe("stages/data-model.md");
+    expect(stageGuide("gate")).toBe("stages/refactor-gate.md");
+    expect(new Set(SDD_STAGE_IDS.map(stageGuide))).toEqual(new Set(stageKeys));
+    for (const stage of SDD_STAGE_IDS) {
+      expect(`${stage}:${text("core.md").includes(`(${stageGuide(stage)})`)}`).toBe(
+        `${stage}:true`,
+      );
+    }
+    for (const source of [SDD_CONTEXT_REMINDER, brief]) {
+      expect(source).toContain("data-model.md");
+      expect(source).toContain("refactor-gate.md");
+    }
+  });
+
+  it("only ever sets a gate to a status the vocabulary defines", () => {
+    const statuses = new Set(["open", "passed", "failed", "waived", "stale"]);
+    const pattern = /Gates? `([a-z-]+)`(?: and `([a-z-]+)`)? →\s+`([a-z]+)`/g;
+    let seen = 0;
+    for (const key of keys) {
+      for (const match of text(key).matchAll(pattern)) {
+        seen += 1;
+        for (const id of [match[1], match[2]]) {
+          if (id !== undefined)
+            expect(`${key} ${id}:${SDD_GATE_IDS.includes(id)}`).toBe(`${key} ${id}:true`);
+        }
+        expect(`${key} ${match[3]}:${statuses.has(match[3] ?? "")}`).toBe(
+          `${key} ${match[3]}:true`,
+        );
+      }
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
+
+  it("keeps state.md examples, the state template and the role list in step", () => {
+    const [shapeSource = "", evidenceSource = "", taskSource = ""] = jsonBlocks("state.md");
+    const shape = JSON.parse(shapeSource) as Record<string, Record<string, unknown>>;
+    const template = JSON.parse(text("templates/sdd-state.json")) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    expect(Object.keys(template).sort()).toEqual(Object.keys(shape).sort());
+    expect(Object.keys(template.branch ?? {})).toEqual(["name", "base", "consent"]);
+    expect(Object.keys(shape.branch ?? {})).toEqual(["name", "base", "consent"]);
+    expect(template.foreignDirty).toEqual([]);
+    expect(template.ownedWrites).toEqual([]);
+    expect(Object.keys(template.roles ?? {})).toEqual([...SDD_ROLE_IDS]);
+    expect(Object.keys(shape.roles ?? {})).toEqual([...SDD_ROLE_IDS]);
+    for (const roleId of SDD_ROLE_IDS) expect(template.roles?.[roleId]).toEqual([]);
+
+    const evidence = JSON.parse(evidenceSource) as Record<string, unknown>;
+    expect(Object.keys(evidence)).toContain("supersedes");
+
+    const task = JSON.parse(`{${taskSource}}`) as Record<string, Record<string, unknown>>;
+    const entry = task.T3 ?? {};
+    expect(Object.keys(entry)).toEqual([
+      "step",
+      "red",
+      "green",
+      "gate",
+      "testPackages",
+      "testFiles",
+      "changed",
+      "commit",
+      "blockedReason",
+    ]);
+    const red = entry.red as { state: string; evidence: string[] };
+    const gate = entry.gate as { state: string; evidence: string[] };
+    expect(["pending", "accepted", "stale"]).toContain(red.state);
+    expect(["pending", "passed", "failed", "stale"]).toContain(gate.state);
+    expect(Array.isArray(gate.evidence)).toBe(true);
+  });
+
+  it("records role targets as providerInstanceId, model and options arrays", () => {
+    for (const key of keys) {
+      expect(`${key}:${/"provider"\s*:|"effort"\s*:/.test(text(key))}`).toBe(`${key}:false`);
+    }
+    const state = text("state.md");
+    for (const token of ["providerInstanceId", "model", "options"]) expect(state).toContain(token);
+    expect(text("roles.md")).toContain("providerInstanceId");
+  });
+
+  it("treats autoCommit as possible but never as permission, per feature and branch", () => {
+    expect(DEFAULT_SDD_SETTINGS.autoCommit).toBe(true);
+    expect(brief).toContain("once per feature and branch for explicit permission to commit");
+    expect(SDD_CONTEXT_REMINDER).toContain("permission for this feature and branch");
+    for (const key of ["git.md", "state.md"]) expect(text(key)).toContain("branch.consent");
+    expect(text("core.md")).toContain("explicit permission for this feature and branch");
+    expect(section("state.md", "Settings")).toContain("branch.consent");
+  });
+
+  it("records changed settings and reassesses scope in the file and in the brief", () => {
+    expect(brief).toMatch(/record the change and reassess scope/);
+    expect(SDD_CONTEXT_REMINDER).toContain("record the change");
+    expect(section("state.md", "Settings")).toMatch(/Reassess scope/);
+    expect(text("core.md")).toContain("§Settings");
+  });
+
+  it("keeps the lead away from production code and tests but lets it write the assigned records", () => {
+    for (const source of [text("core.md"), text("roles.md"), brief]) {
+      expect(source).toMatch(/no production code and no tests/);
+    }
+    const writes = section("roles.md", "The lead's writes");
+    for (const path of [
+      ".sdd.json",
+      "idea-brief.md",
+      "_review/",
+      "_audit/",
+      "_drift/",
+      "api-sync-report.md",
+      "CHANGELOG-entry.md",
+    ]) {
+      expect(`${path}:${writes.includes(path)}`).toBe(`${path}:true`);
+    }
+    expect(text("stages/interview.md")).toContain("idea-brief.md");
+    expect(text("stages/data-model.md")).toContain("_audit/");
+    expect(text("stages/data-model.md")).toContain("_drift/");
+    expect(text("stages/contracts.md")).toContain("api-sync-report.md");
+    expect(text("stages/review.md")).toContain("_review/");
+    expect(text("stages/ship.md")).toContain("CHANGELOG-entry.md");
+  });
+
+  it("uses one ownership vocabulary across core, roles, state and git", () => {
+    for (const key of ["core.md", "state.md", "git.md"]) {
+      for (const token of ["foreignDirty", "ownedWrites"]) {
+        expect(`${key} ${token}:${text(key).includes(token)}`).toBe(`${key} ${token}:true`);
+      }
+    }
+    for (const key of ["core.md", "state.md"]) expect(text(key)).toContain("branch.base");
+    expect(text("git.md")).toContain("fingerprint");
+    expect(text("git.md")).toContain("-uall");
+    expect(text("roles.md")).toContain("§Ownership");
+    expect(text("state.md")).toMatch(/written \*\*once\*\*/);
+  });
+
+  it("applies the depth matrix as one rule set", () => {
+    const depth = text("depth.md");
+    const row = (label: string): string[] => {
+      const line = depth.split("\n").find((entry) => entry.startsWith(`| ${label} |`));
+      expect(`${label}:${line !== undefined}`).toBe(`${label}:true`);
+      return (line ?? "")
+        .split("|")
+        .slice(2, 5)
+        .map((cell) => cell.trim());
+    };
+    const reviews = row("Document reviews");
+    for (const cell of reviews) expect(cell.startsWith("spec, SAD, tasks")).toBe(true);
+    const plan = row("Test plan");
+    expect(plan[0]).toContain("inline");
+    expect(plan[1]).not.toContain("inline");
+    expect(plan[2]).not.toContain("inline");
+    for (const cell of row("ADRs")) expect(cell).not.toMatch(/\d\s*[–-]\s*\d/);
+    expect(depth).not.toContain("ADR count (typical)");
+    expect(row("Optional stages (clarify, ux, sequences, data, contracts, screens)")[2]).toContain(
+      "applicable",
+    );
+    expect(depth).toContain("CONCUR");
+    expect(text("stages/test-plan.md")).not.toMatch(/XS\/S/);
+  });
+
+  it("makes the report lines the roles table, the stage guides and the brief all quote", () => {
+    const roles = text("roles.md");
+    for (const line of ["Classification: GOOD red", "Status: GREEN", "Verification: GREEN"]) {
+      expect(`${line}:${roles.includes(line)}`).toBe(`${line}:true`);
+    }
+    expect(text("stages/red.md")).toContain("Classification: GOOD red");
+    expect(text("stages/green.md")).toContain("Status: GREEN");
+    expect(brief).toContain("Classification: GOOD red");
+    expect(brief).toContain("Status: GREEN");
+  });
+
+  it("resumes pending stages and per-task state without inventing gate statuses", () => {
+    const resume = section("state.md", "Resume");
+    expect(resume).toMatch(/\*\*Continue\*\*[\s\S]*`pending`/);
+    expect(resume).toContain("Never send the task back to RED");
+    expect(resume).toContain("superseding gate evidence");
+    expect(resume).toContain("A gate is never set to `review`");
+    expect(text("state.md")).toContain("## Task state");
+    expect(text("core.md")).toContain("§Task state");
+  });
+
+  it("names the sanctioned edits and the normalized hashes that keep status changes harmless", () => {
+    const state = text("state.md");
+    const edits = section("state.md", "Evidence");
+    expect(edits).toContain("### Sanctioned edits");
+    expect(edits).toContain('"norm": "status"');
+    expect(state).toContain("supersedes");
+    for (const sanctioned of ["inline `## Test plan`", "review deferral", "ADR and waiver rows"]) {
+      expect(`${sanctioned}:${edits.includes(sanctioned)}`).toBe(`${sanctioned}:true`);
+    }
+    expect(text("core.md")).toContain("§Sanctioned edits");
   });
 });

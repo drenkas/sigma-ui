@@ -8,13 +8,7 @@ import {
   SELF_CHECK_MD,
   STATE_MD,
 } from "./stages/core";
-import {
-  CLARIFY_MD,
-  DISCOVERY_MD,
-  INTERVIEW_MD,
-  SPECIFY_MD,
-  UX_MD,
-} from "./stages/discovery";
+import { CLARIFY_MD, DISCOVERY_MD, INTERVIEW_MD, SPECIFY_MD, UX_MD } from "./stages/discovery";
 import {
   ADR_MD,
   CONTRACTS_MD,
@@ -74,36 +68,6 @@ export const SDD_ENTRY_FILE = "core.md";
 
 /** Per-feature state file, relative to the project root, with the feature slug filled in. */
 export const sddStatePath = (slug: string): string => `docs/features/${slug}/.sdd.json`;
-
-export type SddDepth = "quick" | "standard" | "full";
-export type SddArtifactLanguage = "en" | "uk";
-
-export interface SddSettings {
-  readonly depth: SddDepth;
-  readonly artifactLanguage: SddArtifactLanguage;
-  readonly autoCommit: boolean;
-}
-
-export const SDD_DEFAULT_SETTINGS: SddSettings = Object.freeze({
-  depth: "standard",
-  artifactLanguage: "en",
-  autoCommit: false,
-});
-
-export const SDD_DEPTHS: readonly SddDepth[] = Object.freeze(["quick", "standard", "full"]);
-export const SDD_ARTIFACT_LANGUAGES: readonly SddArtifactLanguage[] = Object.freeze(["en", "uk"]);
-
-/** Roles a lead may delegate to. The lead itself is never delegated. */
-export const SDD_ROLES: readonly string[] = Object.freeze([
-  "analyst",
-  "architect",
-  "planner",
-  "research",
-  "workers",
-  "ui",
-  "qa",
-  "review",
-]);
 
 /** Stage ids in route order. */
 export const SDD_STAGE_IDS: readonly string[] = Object.freeze([
