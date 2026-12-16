@@ -173,27 +173,35 @@ C4Container
 
 <!-- 🎯 Why: the RUNTIME FLOW of 1–2 critical scenarios — who talks to whom, when, in what order.
      Without §6, §5 is just boxes with no life.
-     📋 Write: a Mermaid sequenceDiagram. Participants are names from §5 (don't invent new ones).
+     📋 Write: a Mermaid sequenceDiagram. Participants use the GENERIC ROLE vocabulary shared with the
+     sequences stage — user (actor), client, ui, service, data-store, external-system, message-bus —
+     never a §5 container name and never a technology. A legend line under each flow maps every role
+     used to its §5 container NAME (the name, not its technology). A role no §5 container backs is
+     still drawn, flagged «not in §5 — for design».
      Messages are semantic («saves a draft»), NO HTTP verbs / paths / status codes — endpoint-level
      detail arrives at the contracts stage.
-     📌 e.g. «author → web: composes draft → web → content API: save». Seed the primary flow(s) here;
-     the sequences stage then covers every §5 AC (no cap). Never N/A for M+; XS/S keeps ≥1 happy-path flow. -->
+     📌 e.g. «user → ui: composes draft → ui → service: save». Seed the primary flow(s) here;
+     the sequences stage then covers every §5 AC (no cap) in the same vocabulary and never rewrites
+     this block. Never N/A for M+; XS/S keeps ≥1 happy-path flow. Use client instead of ui/user when
+     no UI surface is declared. -->
 
 **Critical flow 1: <flow name>**
 
 ¦¦¦mermaid
 sequenceDiagram
-    actor Actor
-    participant Web
-    participant Service
-    participant Store
-    Actor->>Web: <action>
-    Web->>Service: <call>
-    Service->>Store: <write>
-    Store-->>Service: ok
-    Service-->>Web: result
-    Web-->>Actor: confirmation
+    actor U as user
+    participant UI as ui
+    participant S as service
+    participant D as data-store
+    U->>UI: <action>
+    UI->>S: <call>
+    S->>D: <write>
+    D-->>S: ok
+    S-->>UI: result
+    UI-->>U: confirmation
 ¦¦¦
+
+Participants: ui = <§5 container name>, service = <§5 container name>, data-store = <§5 container name>
 
 **Critical flow 2: <e.g. async event propagation>** — <if applicable, otherwise N/A>.
 
@@ -239,22 +247,29 @@ sequenceDiagram
 
 ## 9. Architecture decisions
 
-<!-- 🎯 Why: the REVERSE INDEX onto the adr/ folder. ¦ls adr/¦ gives the files; §9 gives the
-     semantics — why they exist, which SAD section they attach to, what status.
-     📋 Write: a 4-column table, one row per ADR. Mixed status is fine.
-     📌 Every decision that scored 2-of-3 on the blast-radius gate has an ADR row OR a waiver row
-     («Waived (W<n>)» + one line naming the reviewer report or the user quote). A feature with
-     zero ADRs lists every considered decision with its score and a waiver for each 2+.
-     📌 e.g. «0001 | Store content as a table of typed blocks | Accepted | §4». -->
+<!-- 🎯 Why: the SCORED INDEX of every considered decision and the reverse index onto the adr/
+     folder. ¦ls adr/¦ gives the files; §9 gives the semantics — the blast-radius scores, why a
+     decision has (or has no) ADR, which SAD section it attaches to.
+     📋 Write: one row per considered decision — every ADR file, every inline decision, every waived
+     one. The three criteria are yes/no; Score is n/3. Outcome is exactly one of «ADR Accepted»,
+     «Inline», «Proposed waiver (P<n>)» (only while the fresh review runs) or «Waived (W<n>)».
+     📌 Score 2/3 or 3/3 ⇒ an Accepted ADR. The only alternative is a reviewed waiver (reviewer
+     CONCUR in the saved report, or the user's verbatim words) — proposed first, closed after the
+     review and the user's go-ahead. No quota: zero ADRs is legal; then keep the table and add the
+     line «No ADR: <why>» plus an adr-zero waiver. The gates still pass — never «waived».
+     📌 e.g. «0001 | Store content as a table of typed blocks | yes | yes | yes | 3/3 | ADR Accepted | §4». -->
 
-| # | Title | Status | Section |
-|---|---|---|---|
-| <NNNN> | <imperative — e.g. "Use a sliding-window counter for rate limiting"> | Accepted | §<N> |
-| — | <decision that scored 2-of-3 without an ADR> | Waived (W<n>) | §<N> |
+| # | Decision | Irreversible | Multi-module | Alternatives | Score | Outcome | Section |
+|---|---|---|---|---|---|---|---|
+| <NNNN> | <imperative — e.g. "Use a sliding-window counter for rate limiting"> | yes | yes | no | 2/3 | ADR Accepted | §<N> |
+| — | <decision kept inline> | no | no | no | 0/3 | Inline | §<N> |
+| — | <decision that scored 2+ without an ADR> | yes | no | yes | 2/3 | Waived (W<n>) | §<N> |
 
 ADR files live under ¦docs/features/<slug>/adr/NNNN-<title>.md¦.
 
-<!-- Waivers: W<n> — reviewer: <report path + hash> | user: "<verbatim words>" -->
+<!-- Waiver reasons, one line each, written when §9 is closed:
+     W<n> — <decision>: reviewer CONCUR in <report path + hash> | user: "<verbatim words>" — <why an ADR adds nothing>
+     No ADR: <why> (zero-ADR waiver W<n>: reviewer CONCUR in <report path + hash> | user: "<verbatim words>") -->
 
 ## 10. Quality requirements
 
@@ -448,7 +463,12 @@ export const SEQUENCE_TEMPLATE = md`
 <!-- Template for the sequences stage — embedded INLINE in docs/features/<slug>/sad.md §6 (Runtime view). -->
 <!-- One ### <flow name> block per critical flow. Participants are GENERIC placeholders — -->
 <!-- replace the <…> message/note text with this flow's specifics, NOT the participant names. -->
+<!-- The same vocabulary seeds SAD §6 in the design stage; one vocabulary for the whole section. -->
+<!-- Under each flow add one legend line: «Participants: service = <§5 container name>, ...» — the -->
+<!-- container's NAME from §5, never its technology. A role no §5 container backs is drawn anyway -->
+<!-- and flagged «not in §5 — for design». -->
 <!-- Generic vocabulary (the only allowed participants): -->
+<!--   <user>            — the human actor (drawn as «actor U as user») -->
 <!--   <client>          — whatever initiates the flow (UI, CLI, another service, a scheduler) -->
 <!--   <ui>              — the user-facing surface (only when a UI surface is declared) -->
 <!--   <service>         — the building block that owns this flow (from §5) -->
@@ -486,6 +506,8 @@ sequenceDiagram
     Note over C,S: Postcondition: <state guaranteed after this flow, from spec>
 ¦¦¦
 
+Participants: client = <§5 container name or «user»>, service = <§5 container name>, data-store = <§5 container name>
+
 ### <async flow name>
 
 <!-- ASYNC flow (webhook in / scheduled job / queued or event-driven step / third-party callback). -->
@@ -515,6 +537,8 @@ sequenceDiagram
         Note over S,B: dead-letter after <N> failed attempts
     end
 ¦¦¦
+
+Participants: client = <§5 container name>, message-bus = <§5 container name>, service = <§5 container name>, external-system = <§5 external system name>, data-store = <§5 container name>
 `;
 
 export const DATA_MODEL_TEMPLATE = md`
@@ -748,7 +772,7 @@ status: Draft
 owner: "<Backend Lead>"
 reviewers: []
 updated_at: "<YYYY-MM-DD>"
-feature_size: M
+feature_size: "<from the state file: XS/S/M/L/XL>"
 ---
 
 # Events — <feature>
