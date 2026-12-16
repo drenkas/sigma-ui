@@ -206,7 +206,8 @@ export const TEST_PLAN_MD = md`
 **Role:** qa (with the user confirming levels). **Gate id:** ¦test-plan¦.
 **Output:** ¦docs/features/<slug>/test-plan.md¦ from
 [template](../templates/test-plan.md), or — only at ¦depth: quick¦ — an inline
-¦## Test plan¦ section in ¦spec.md¦ (coverage and edge-case tables only).
+¦## Test plan¦ section in ¦spec.md¦ (coverage and edge-case blocks with their
+inline evidence).
 
 The plan is written **before any test exists**. RED reads this map and writes the
 failing tests against it. It names test **levels** and **test packages**
@@ -232,8 +233,9 @@ add ¦component¦ (states from ¦screens.md¦), ¦visual-regression¦ (web), and
 ## Steps
 
 1. **Target.** Depth decides, not size: ¦depth: quick¦ → inline ¦## Test plan¦ in
-   the spec; ¦standard¦ and ¦full¦ → ¦test-plan.md¦ even for XS and S features.
-   Bootstrap it and write rows as they are decided.
+   the spec, using the template's coverage and edge-case blocks with inline
+   integration and load evidence. Use ¦test-plan.md¦ at ¦standard¦ and ¦full¦,
+   even for XS and S features. Bootstrap it and write rows as they are decided.
 2. **Core mapping — the user chooses the level per AC.** For each §5 AC propose
    default levels (pure rule → unit; behaviour against an owned dependency →
    integration; full story flow → e2e; boundary shape → contract; UI piece →
@@ -269,16 +271,17 @@ add ¦component¦ (states from ¦screens.md¦), ¦visual-regression¦ (web), and
 - the plan sits at its depth-correct target;
 - every spec §5 AC id appears in the coverage table with ≥1 named test, a level
   from the vocabulary, and a test package;
-- every error and authorization AC has its own row; load section has numbers or
-  the N/A literal; integration strategy states seed and cleanup.
+- every error and authorization AC has its own row; load evidence has numbers or
+  the N/A literal; each integration row names its dependency, seed and cleanup.
 
-## Self-check (7 items)
+## Self-check (8 items)
 
 1. every §5 AC id appears in the coverage table; 2. every error and authorization
 AC has its own row; 3. every Level ∈ the vocabulary; 4. zero tool names;
-5. every row has a test package path; 6. load section carries rate + duration +
+5. every row has a test package path; 6. load evidence carries rate + duration +
 metric + threshold or the N/A literal; 7. target placement matches depth (inline
-only at ¦quick¦).
+only at ¦quick¦); 8. each integration row has dependency, seed and cleanup.
+Check both integration and load in the inline evidence at Quick depth.
 
 ## Evidence and gate
 
@@ -577,8 +580,9 @@ GREEN and REFACTOR deltas, each with its hash (never ¦files_hint¦) →
 | worker reports GREEN, qa verifies | ¦in_progress¦ / ¦GREEN¦ |
 | qa verification recorded | ¦in_progress¦ / ¦REFACTOR¦, then ¦GATE¦ |
 | independent per-task check dispatched (optional) | ¦review¦ / ¦REVIEW¦ |
-| gate clean, commit about to run | ¦done¦ / ¦COMMIT¦ — set **before** the commit so it rides in it |
-| commit fails | ¦blocked¦ / ¦COMMIT — <first line>¦ — never leave ¦done¦ with commits on and no commit |
+| gate clean, commit required | ¦done¦ / ¦COMMIT¦ — persist ¦commitRequired: true¦ before staging or committing |
+| gate clean, evidence-only completion | ¦done¦ / ¦GATE¦ — persist ¦commitRequired: false¦ |
+| commit fails | ¦blocked¦ / ¦COMMIT¦ — record the first line as the reason and stop |
 | escalation exhausted | ¦blocked¦ / ¦<step> — <reason>¦ |
 | dependents of a blocked task | ¦blocked¦ / ¦dep T<n> blocked¦ (when the run continues) |
 
@@ -589,8 +593,8 @@ write ([tasks](tasks.md) §Evidence and gate). ¦step¦ never goes into ¦tasks.
 
 ## Commit (lead alone, serial, in dependency order)
 
-If [git.md](../git.md) allows (¦autoCommit¦ true **and** consent recorded once for
-this feature and branch): after the gate, with the task ¦done¦ in the status files:
+After the gate, follow [git.md](../git.md) and check ¦autoCommit¦ and consent for
+this feature and branch.
 
 1. **Account for the paths.** The commit set is exact file paths, never directories:
    the task's actual changed files, its task document, the tracker, ¦tasks.json¦ and
@@ -600,8 +604,12 @@ this feature and branch): after the gate, with the task ¦done¦ in the status f
    Status files are dirty at every baseline by design; they pass because they are
    owned, not because they were clean. A path that is in ¦foreignDirty¦ **and** was
    changed by SDD holds someone else's uncommitted edits: never commit it partially,
-   stop and ask the user. An unaccounted extra path is never added.
-2. **Commit** only that set:
+   stop and ask the user. An unaccounted extra path is never added. Checkpoint
+   the exact accounted paths, HEAD and approved index state outside ¦.sdd.json¦
+   before persisting the ¦COMMIT¦ transition. Keep it through verification.
+2. **Commit** only that set after persisting the ¦done¦ / ¦COMMIT¦ transition.
+   On interruption,
+   reconcile first using [state.md](../state.md) §Resume and the checkpoint.
 
 ¦¦¦text
 <type>(<slug>): <task title>
@@ -623,11 +631,12 @@ SDD-AC: AC-04
    it by itself, as in [git.md](../git.md). If the hook fails,
    show its output, set ¦blocked¦, stop.
 
-When commits are off or consent is missing: no staging. Leave the task ¦done¦ on
-the strength of the gate evidence, set ¦commit: null¦, and list the task's exact
-paths (from ¦ownedWrites¦, never ¦foreignDirty¦) and a ready-to-run commit command
-in the handoff. Resume re-validates such a ¦done¦ from the recorded **actual changed
-files** ([state.md](../state.md) §Resume).
+When commits are off or consent is missing: no staging or committing. If a
+commit is already required, keep it pending. Otherwise mark evidence-only
+completion, leave ¦commit: null¦, and list the task's exact paths (from
+¦ownedWrites¦, never ¦foreignDirty¦) and a ready-to-run commit command in the
+handoff. Resume verifies the recorded **actual changed files** and does not
+commit evidence-only completions when settings change ([state.md](../state.md) §Resume).
 
 ## Later edits to shared files
 
@@ -649,7 +658,8 @@ to the user, nothing is refreshed silently.
   clean per the detected commands;
 - status files, tracker and ¦.sdd.json¦ agree; evidence recorded with actual
   changed files;
-- commit made for exactly the accounted paths (or its absence explained).
+- required commit verified for exactly the accounted paths, or evidence-only
+  completion recorded.
 
 ## Self-check (6 items)
 
@@ -695,8 +705,9 @@ would do on the whole change, with fresh eyes.
 ## Gate
 
 An implemented change exists: every task ¦done¦ with valid current gate
-evidence and valid recorded commits, where present ([state.md](../state.md) §Resume), and
-¦branch.base¦ is recorded in ¦.sdd.json¦. No recorded base → stop and ask the user
+evidence and a valid recorded commit for every task that requires one
+([state.md](../state.md) §Resume). Evidence-only tasks require that recorded
+completion decision. Require ¦branch.base¦ in ¦.sdd.json¦. No recorded base → stop and ask the user
 which commit the feature started from; never guess. Nothing to review → run the
 delivery loop first. The review delegate must be fresh and must not be any delegate
 that wrote a RED, GREEN or REFACTOR of this feature (check the evidence ¦source¦
