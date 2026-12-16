@@ -1,16 +1,108 @@
+diff --git a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
+index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..c8a6c1a12ff78c598abb4612380c26c7bcef7a06 100644
+--- a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
++++ b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
+@@ -1,13 +1,16 @@
+ import { createMemoryHistory } from "@tanstack/react-router";
+ import {
++  ORCHESTRATION_V2_WS_METHODS,
+   ProviderDriverKind,
+   ProviderInstanceId,
+   ProviderThreadId,
++  type OrchestrationV2Command,
+   type OrchestrationV2ProviderThread,
+ } from "@t3tools/contracts";
+ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+ import type * as Context from "effect/Context";
+ import * as DateTime from "effect/DateTime";
++import * as Effect from "effect/Effect";
+ import { expect, it, vi } from "vite-plus/test";
+ import { page, userEvent } from "vite-plus/test/browser";
+ 
+@@ -15,10 +18,12 @@ import { AppRoot } from "~/AppRoot";
+ // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
+ // takes 6-11s; importing it here keeps that out of the test's timeout.
+ import "~/components/ChatView";
++import * as capsules from "~/components/sigma/capsules/capsules";
+ import { __setClientSettingsForTests } from "~/hooks/useSettings";
+ import { getRouter } from "~/router";
+ import {
+   CLAUDE_PROVIDER,
++  answerRpc,
+   CODEX_PROVIDER,
+   ENVIRONMENT_ID,
+   dispatchedCommands,
+@@ -42,6 +47,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+   ...(await original()),
+   trackRpcRequestSent: () => {},
+ }));
++vi.mock(import("~/components/sigma/capsules/capsules"), { spy: true });
+ 
+ const CLAUDE = ProviderInstanceId.make("claudeAgent");
+ const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
+@@ -123,3 +129,48 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
+   await vi.waitFor(() => expect(messages()).toContainEqual(sent));
+   expect(messages()).toEqual([sent]);
+ });
++
++it("keeps a capsule draft when its brief changes during auto compaction and allows a retry", async () => {
++  const thread = coldClaudeThread("thread-capsule");
++  using _environment = installFakeEnvironment([thread], {
++    acceptCommands: true,
++    providers: [CLAUDE_PROVIDER],
++  });
++  using capsule = vi.spyOn(capsules, "readCapsuleContext").mockReturnValue({ brief: "Old task" });
++  const compact = Promise.withResolvers<void>();
++  const sent: string[] = [];
++  using _dispatch = answerRpc(
++    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
++    (command: OrchestrationV2Command) =>
++      Effect.gen(function* () {
++        if (command.type === "message.dispatch") {
++          sent.push(command.text);
++          if (command.text === "/compact") yield* Effect.promise(() => compact.promise);
++        }
++        return { sequence: 1 };
++      }),
++  );
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++  const compactAndSend = page.getByRole("button", { name: "Compact and send" });
++  await expect.element(compactAndSend).toBeVisible();
++  const editor = page.getByTestId("composer-editor");
++  await userEvent.type(editor, "continue the task");
++  await compactAndSend.click();
++  await vi.waitFor(() => expect(sent).toEqual(["/compact"]));
++  capsule.mockReturnValue({ brief: "Updated task" });
++  compact.resolve();
++  await expect.element(editor).toHaveTextContent("continue the task");
++  expect(sent).toEqual(["/compact"]);
++
++  await compactAndSend.click();
++  await vi.waitFor(() => expect(sent.at(-1)).toContain("Updated task"));
++  expect(sent.some((text) => text.includes("Old task"))).toBe(false);
++});
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..4d65da4897d9b5152bf6ef484203e17468d4adf3 100644
+index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..178c8c6893c38e86230c08faa12c5bf93ad3d672 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -3483,6 +3483,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3483,6 +3483,8 @@ export default function ChatView(props: ChatViewProps) {
    });
    const { onSend, captureDetachedSend } = useComposerSend({
      environmentId,
 +    previousMessages: serverProjection?.messages ?? [],
++    serverShellPresent: serverThreadShell !== null,
      workspaceMissing: missingWorkspace !== null,
      routeThreadKey,
      currentRouteThreadKeyRef,
-@@ -4417,6 +4418,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4417,6 +4419,14 @@ export default function ChatView(props: ChatViewProps) {
                                  }
                                  activeThreadModelSelection={activeThread?.modelSelection}
                                  activeProjectId={activeProject?.id ?? null}
@@ -401,10 +493,26 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f96671ee97 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..ac5551a4767148f256c9a752fc76777a2fb1063c 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
-@@ -135,6 +135,7 @@ import {
+@@ -1,4 +1,6 @@
+ import * as Equal from "effect/Equal";
++import * as Cause from "effect/Cause";
++import { AsyncResult } from "effect/reactivity";
+ import { msg } from "gt-react";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { m } from "~/i18n/messages";
+@@ -108,7 +110,7 @@ import {
+ } from "../../lib/composerContextRecords";
+ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+ import { useAtomCommand } from "../../state/use-atom-command";
+-import { threadEnvironment } from "../../state/threads";
++import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+ import { vcsEnvironment } from "../../state/vcs";
+ import { runMobileComposerTransition } from "./draftHeroTransition";
+ import { useClientSettingsHydrated } from "../../hooks/useSettings";
+@@ -135,6 +137,7 @@ import {
  import { appAtomRegistry } from "../../rpc/atomRegistry";
  import {
    countPreparingComposerImages,
@@ -412,7 +520,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
    holdComposerSend,
    watchComposerSendEdits,
  } from "./preparingComposerImages";
-@@ -168,6 +169,25 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
+@@ -168,6 +171,26 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
  import type { SessionPhase } from "../../types";
  import type { DraftSessionState } from "../../composerDraftStore";
  import { draftSendGroup } from "../../lib/draftThreadGroup";
@@ -429,6 +537,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +import {
 +  type CapsuleSendTarget,
 +  type CapsuleWaitOutcome,
++  capsuleServerThread,
 +  capsuleSendUnchanged,
 +  capsuleTargetChange,
 +  capsuleTeamId,
@@ -438,20 +547,28 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
  import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
-@@ -225,6 +245,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
+@@ -225,6 +248,8 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
  type TimelineFollow = ReturnType<typeof useTimelineFollow>;
  
  interface ComposerSendInput {
 +  readonly previousMessages: readonly { role: string; text: string }[];
++  readonly serverShellPresent: boolean;
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1034,155 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1038,197 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
 +    // Approval feedback goes to the approval as bare text and starts no turn: no Sigma context.
 +    const carriesSigma = approvalFeedbackTarget === undefined;
++    const workspace =
++      carriesSigma && isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id);
++    const loadingCapsules = carriesSigma
++      ? pendingCapsuleLoad(environmentId, activeProject.id)
++      : undefined;
++    let guardSigmaTarget = workspace || loadingCapsules !== undefined;
++    let hadShell = input.serverShellPresent;
 +    const sentGroup = isServerThread
 +      ? activeThread.group
 +      : draftSendGroup(draftThread?.group, environmentId);
@@ -467,13 +584,30 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +    const readLiveTarget = (): CapsuleSendTarget | null => {
 +      const threadRef = scopeThreadRef(environmentId, threadIdForSend);
 +      const shell = readThreadShell(threadRef);
++      hadShell ||= shell !== null;
 +      const store = useComposerDraftStore.getState();
 +      const draft = isServerThread
 +        ? null
 +        : draftId === null
 +          ? store.getDraftSessionByRef(threadRef)
 +          : store.getDraftSession(draftId);
-+      const thread = isServerThread ? shell : shell === null ? draft : null;
++      const detailStatus = isServerThread
++        ? appAtomRegistry.get(environmentThreadDetails.statusAtom(threadRef))
++        : null;
++      const detail =
++        shell === null && !hadShell && detailStatus === "live"
++          ? appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
++              .thread
++          : undefined;
++      const serverThread = isServerThread
++        ? capsuleServerThread(
++            shell,
++            detail ? { ...detail, environmentId } : null,
++            detailStatus,
++            hadShell,
++          )
++        : null;
++      const thread = isServerThread ? serverThread : shell === null ? draft : null;
 +      if (!thread) return null;
 +      if (draft && draft.threadId !== threadIdForSend) return null;
 +      const project = readProject(scopeProjectRef(thread.environmentId, thread.projectId));
@@ -484,13 +618,14 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +        workspaceRoot: project.workspaceRoot,
 +        worktreePath: thread.worktreePath,
 +        groupId:
-+          (isServerThread ? shell?.group : draftSendGroup(draft?.group, environmentId))?.id ?? null,
++          (isServerThread ? serverThread?.group : draftSendGroup(draft?.group, environmentId))
++            ?.id ?? null,
 +        draftGroupId: isServerThread ? null : (draft?.group?.id ?? null),
 +        draftWorkspaceMode: draft?.envMode ?? null,
 +      };
 +    };
 +    const readSigmaTargetError = () => {
-+      if (!carriesSigma) return null;
++      if (!guardSigmaTarget) return null;
 +      switch (capsuleTargetChange(sentTarget, readLiveTarget())) {
 +        case "gone":
 +          return m(
@@ -521,11 +656,6 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +      return true;
 +    };
 +    if (stopIfSigmaTargetChanged()) return;
-+    const workspace =
-+      carriesSigma && isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id);
-+    const loadingCapsules = carriesSigma
-+      ? pendingCapsuleLoad(environmentId, activeProject.id)
-+      : undefined;
 +    // Every Sigma wait below is judged against the draft as it was when this message was captured:
 +    // its model, runtime and permissions travel with the send and are not in the content compare.
 +    const draftBeforeSigma = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -577,18 +707,18 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +      task = capsuleWait.value;
 +    }
 +    // The capsule as it is now: read again after any later wait rather than reused from here.
-+    const readCapsule = () =>
++    const readCapsule = (workspaceTask = task) =>
 +      !carriesSigma
 +        ? undefined
-+        : task
++        : workspaceTask
 +          ? {
 +              brief: workspaceBrief(
-+                task,
++                workspaceTask,
 +                Boolean(activeThread.worktreePath) ||
 +                  sendEnvMode === "worktree" ||
 +                  multipleModelSelections !== null,
 +              ),
-+              teamId: task.teamId,
++              teamId: workspaceTask.teamId,
 +            }
 +          : readCapsuleContext(environmentId, activeProject.id, threadIdForSend, sentGroup ?? null);
 +    const capsule = readCapsule();
@@ -599,10 +729,32 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +    const readSetup = (latest: ReturnType<typeof readCapsule>) =>
 +      readTeamSetup(environmentId, activeProject.id, threadIdForSend, capsuleTeamId(latest));
 +    const setup = carriesSigma ? readSetup(capsule) : { brief: "", sdd: false };
++    guardSigmaTarget = workspace || capsule != null || setup.sdd;
++    if (stopIfSigmaTargetChanged()) return;
++    let latestWorkspaceTask = task;
++    const refreshSigmaWorkspace = async () => {
++      latestWorkspaceTask = await readWorkspaceContext(environmentId, activeProject);
++    };
++    const readSigmaSendError = () => {
++      if (!guardSigmaTarget) return null;
++      const targetError = readSigmaTargetError();
++      if (targetError !== null) return targetError;
++      const latestCapsule = readCapsule(latestWorkspaceTask);
++      return capsuleSendUnchanged(
++        { workspace, capsule },
++        {
++          workspace: isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id),
++          capsule: latestCapsule,
++        },
++        !workspace && pendingCapsuleLoad(environmentId, activeProject.id) !== undefined,
++      ) && sddSetupUnchanged(setup, readSetup(latestCapsule))
++        ? null
++        : m(msg("Draft changed while preparing this message. Review it and send again."));
++    };
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1205,28 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1251,28 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -631,7 +783,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1055,6 +1247,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1293,7 @@ export function useComposerSend(input: ComposerSendInput) {
        }).finally(() => {
          sendInFlightRef.current = false;
        });
@@ -639,7 +791,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
          projectIsGitRepo = false;
        }
-@@ -1128,6 +1321,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1128,6 +1367,7 @@ export function useComposerSend(input: ComposerSendInput) {
          sendInFlightRef.current = false;
          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
        });
@@ -647,7 +799,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
        if (layoutApproval.status === "cancelled") return;
        if (layoutApproval.status === "blocked") {
          setThreadError(threadIdForSend, layoutApproval.message);
-@@ -1167,12 +1361,22 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1167,12 +1407,22 @@ export function useComposerSend(input: ComposerSendInput) {
      );
      const messageIdForSend = newMessageId();
      const messageCreatedAt = new Date().toISOString();
@@ -671,7 +823,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1392,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1438,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -680,7 +832,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1406,79 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1452,63 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -692,8 +844,6 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +      const draftBeforeInstall = useComposerDraftStore
 +        .getState()
 +        .getComposerDraft(composerDraftTarget);
-+      const setupBeforeInstall = setup;
-+      const capsuleBeforeInstall = { workspace, capsule };
 +      sendInFlightRef.current = true;
 +      const showsInstallWait = isCurrentRouteThread() && !sendQueuesBehindSetup;
 +      if (showsInstallWait) {
@@ -711,26 +861,12 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
 +          cwd: sddSend.cwd,
 +          watch: () => watchComposerSendEdits(composerDraftTarget),
 +          changed: () => {
-+            if (readSigmaTargetError() !== null) return true;
 +            const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-+            // The capsule and the team it suggests are read again, not reused: the capsule may
-+            // have been saved, reloaded, assigned or replaced during the install.
-+            const latestCapsule = readCapsule();
 +            return (
 +              (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true) ||
 +              composerDraftContentChanged(draftBeforeInstall, draftNow) ||
 +              composerSendSettingsChanged(draftBeforeSigma, draftNow) ||
-+              !capsuleSendUnchanged(
-+                capsuleBeforeInstall,
-+                {
-+                  workspace:
-+                    carriesSigma &&
-+                    isWorkspaceCapsule(activeProject.workspaceRoot, activeProject.id),
-+                  capsule: latestCapsule,
-+                },
-+                pendingCapsuleLoad(environmentId, activeProject.id) !== undefined,
-+              ) ||
-+              !sddSetupUnchanged(setupBeforeInstall, readSetup(latestCapsule))
++              readSigmaSendError() !== null
 +            );
 +          },
 +        });
@@ -760,12 +896,12 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
-@@ -1247,11 +1524,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1247,11 +1554,13 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
 -    if (draftChangedDuringPreparation()) {
-+    const targetErrorBeforeDispatch = readSigmaTargetError();
++    const targetErrorBeforeDispatch = readSigmaSendError();
 +    if (targetErrorBeforeDispatch !== null || draftChangedDuringPreparation()) {
        sendInFlightRef.current = false;
        setThreadError(
@@ -776,12 +912,12 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
        );
        setDockedDraftHeroThreadKey((currentThreadKey) =>
          currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1284,11 +1563,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1284,11 +1593,13 @@ export function useComposerSend(input: ComposerSendInput) {
          images: composerAttachmentsSnapshot,
          draftTarget: composerDraftTarget,
        });
 -      if (draftChangedDuringPreparation()) {
-+      const targetErrorAfterUploads = readSigmaTargetError();
++      const targetErrorAfterUploads = readSigmaSendError();
 +      if (targetErrorAfterUploads !== null || draftChangedDuringPreparation()) {
          sendInFlightRef.current = false;
          setThreadError(
@@ -792,7 +928,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
          );
          setDockedDraftHeroThreadKey((currentThreadKey) =>
            currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1441,6 +1722,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1441,6 +1752,13 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
@@ -806,22 +942,106 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..0e80f761ff024e3c356c5851b47b95f9
      if (sendQueuesBehindSetup) {
        setSetupQueueSendThreadKey(activeThreadKey);
      } else if (isCurrentRouteThread()) {
-@@ -1566,6 +1854,10 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1474,8 +1792,14 @@ export function useComposerSend(input: ComposerSendInput) {
+         targets: multipleTargets,
+         sendSnapshot,
+         createdAt: messageCreatedAt,
+-        attachmentsPromise: turnAttachmentsPromise,
++        attachmentsPromise: workspace
++          ? turnAttachmentsPromise.then(async (attachments) => {
++              await refreshSigmaWorkspace();
++              return attachments;
++            })
++          : turnAttachmentsPromise,
+         usesAttachmentUploads: turnUsesAttachmentUploads,
++        readSendError: readSigmaSendError,
+         readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
+         buildOutgoingMessageContext,
+         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
+@@ -1548,6 +1872,13 @@ export function useComposerSend(input: ComposerSendInput) {
+     );
  
-     const turnAttachmentsResult = await settlePromise(async () => {
-       const turnAttachments = await turnAttachmentsPromise;
-+      if (isServerThread && sddSend.kind === "install") {
-+        const targetError = readSigmaTargetError();
-+        if (targetError !== null) throw new Error(targetError);
-+      }
-       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
-       if (liveFileBlockReason !== null) {
-         throw new Error(liveFileBlockReason);
+     let failure: AtomCommandResult<unknown, unknown> | null = null;
++    let blockedBeforeDispatch = false;
++    const sigmaDispatchFailure = () => {
++      const error = readSigmaSendError();
++      if (error === null) return null;
++      blockedBeforeDispatch = true;
++      return AsyncResult.failure(Cause.die(new Error(error)));
++    };
+ 
+     if (failure === null && isServerThread) {
+       const settingsResult = await persistThreadSettingsForNextTurn({
+@@ -1582,6 +1913,7 @@ export function useComposerSend(input: ComposerSendInput) {
+         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+           handleNewThreadInActiveProject)
+         : null;
++    if (compactBeforeSend) failure ??= sigmaDispatchFailure();
+     if (failure === null && compactBeforeSend) {
+       const compactResult = await startThreadTurn({
+         environmentId,
+@@ -1604,6 +1936,15 @@ export function useComposerSend(input: ComposerSendInput) {
+       }
+     }
+ 
++    if (failure === null && workspace) {
++      const refreshed = await settlePromise(async () => {
++        await refreshSigmaWorkspace();
++        const fileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
++        if (fileBlockReason !== null) throw new Error(fileBlockReason);
++      });
++      if (refreshed._tag === "Failure") failure = refreshed;
++    }
++    failure ??= sigmaDispatchFailure();
+     let backgroundDraftOpened = false;
+     let turnStartSucceeded = false;
+     if (failure === null && turnAttachmentsResult._tag === "Success") {
+@@ -1766,7 +2107,14 @@ export function useComposerSend(input: ComposerSendInput) {
+     }
+ 
+     if (failure !== null) {
+-      if (isLocalDraftThread && draftId && draftThread) {
++      const liveDraft = draftId ? useComposerDraftStore.getState().getDraftSession(draftId) : null;
++      if (
++        isLocalDraftThread &&
++        draftId &&
++        draftThread &&
++        (!blockedBeforeDispatch ||
++          (liveDraft?.threadId === threadIdForSend && liveDraft.environmentId === environmentId))
++      ) {
+         const failureError = squashAtomCommandFailure(failure);
+         restoreFailedDraftThread(
+           draftId,
 diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
-index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..0c8dbb30f8560dde756ce4dd600799093c5c8092 100644
+index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..f35055da37c9269c50de6c6bd0204d998a5d1fc4 100644
 --- a/apps/web/src/components/chat/useMultipleModelSend.ts
 +++ b/apps/web/src/components/chat/useMultipleModelSend.ts
-@@ -171,7 +171,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+@@ -100,6 +100,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+     createdAt,
+     attachmentsPromise,
+     usesAttachmentUploads,
++    readSendError,
+     readFileBlockReason,
+     buildOutgoingMessageContext,
+     isCurrentSend,
+@@ -114,6 +115,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+     readonly createdAt: string;
+     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
+     readonly usesAttachmentUploads: boolean;
++    readonly readSendError: () => string | null;
+     readonly readFileBlockReason: () => string | null;
+     readonly buildOutgoingMessageContext: (
+       attachmentIds: ReadonlyArray<string>,
+@@ -132,6 +134,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
+     // fails every selection; the draft restore below still runs.
+     const sendResult = await settlePromise(async () => {
+       const attachments = await attachmentsPromise;
++      const sendError = readSendError();
++      if (sendError !== null) throw new Error(sendError);
+       if (draftChangedDuringPreparation())
+         throw new Error(
+           m(msg("Draft changed while preparing this message. Review it and send again.")),
+@@ -171,7 +175,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                routeThreadKey,
                target.selection.instanceId,
                target.selection.model,

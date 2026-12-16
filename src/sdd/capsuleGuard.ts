@@ -59,6 +59,21 @@ export interface CapsuleSendTarget {
   readonly draftWorkspaceMode: string | null;
 }
 
+/** Detail can arrive first. Once a shell has existed, its removal must not revive cached detail. */
+export function capsuleServerThread<
+  Shell extends { deletedAt: unknown; archivedAt: unknown },
+  Detail extends { deletedAt: unknown; archivedAt: unknown },
+>(
+  shell: Shell | null,
+  detail: Detail | null,
+  detailStatus: string | null,
+  hadShell: boolean,
+): Shell | Detail | null {
+  if (detailStatus === "deleted") return null;
+  const thread = shell ?? (!hadShell && detailStatus === "live" ? detail : null);
+  return thread?.deletedAt === null && thread.archivedAt === null ? thread : null;
+}
+
 /** What differs between the target a send was built for and the live one. */
 export type CapsuleTargetChange =
   | "same"

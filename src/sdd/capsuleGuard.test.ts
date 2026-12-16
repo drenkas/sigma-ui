@@ -4,6 +4,7 @@ import {
   type CapsuleSendState,
   type CapsuleSendTarget,
   type CapsuleWaitOutcome,
+  capsuleServerThread,
   capsuleSendUnchanged,
   capsuleTargetChange,
   capsuleTeamId,
@@ -118,6 +119,24 @@ const TARGET: CapsuleSendTarget = {
   draftGroupId: null,
   draftWorkspaceMode: null,
 };
+
+describe("capsuleServerThread", () => {
+  const detail = { group: "initial", deletedAt: null, archivedAt: null };
+  const shell = { ...detail, group: "moved" };
+
+  it("uses live detail before the shell arrives and uses the shell once present", () => {
+    expect(capsuleServerThread(null, detail, "live", false)).toBe(detail);
+    expect(capsuleServerThread(shell, detail, "live", true)).toBe(shell);
+    expect(capsuleServerThread(null, detail, "live", true)).toBeNull();
+  });
+
+  it("rejects cached, deleted and archived detail", () => {
+    expect(capsuleServerThread(null, detail, "cached", false)).toBeNull();
+    expect(capsuleServerThread(shell, detail, "deleted", true)).toBeNull();
+    expect(capsuleServerThread(null, { ...detail, deletedAt: "now" }, "live", false)).toBeNull();
+    expect(capsuleServerThread(null, { ...detail, archivedAt: "now" }, "live", false)).toBeNull();
+  });
+});
 
 describe("capsuleTargetChange", () => {
   it("is the same for an identical target, with or without a group or worktree", () => {
