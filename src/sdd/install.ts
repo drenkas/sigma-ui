@@ -9,18 +9,20 @@
  *   .sigma/sdd/<version>/manifest.json                            SHA-256 of every file, written last
  *
  * The manifest is the commit marker and is written only after every file has been read back.
- * A repeat send reads the manifest and every file once and writes nothing. A file that is missing
- * (an interrupted install, or a deleted file) is written again; a file that exists with other
- * bytes is never replaced: the call fails closed and names it, so a user's edits are not lost.
- * Files in the folder that the bundle does not list are left alone and ignored.
+ * A repeat send reads the manifest and every file once, a few at a time, and writes nothing. The
+ * whole bundle is read before any write. A file that is missing (an interrupted install, or a
+ * deleted file) is written again, after one more read of that path right before the write; a file
+ * that exists with other bytes is never replaced: the call fails closed and names it, so a user's
+ * edits are not lost. Files in the folder that the bundle does not list are left alone and ignored.
  *
  * Bump the protocol version whenever bundled content changes: a manifest that does not match the
  * bundle is refused rather than upgraded in place, and a new version installs beside the old one.
  *
  * Only paths under `.sigma/sdd/<version>/` are ever read or written. No Git or config operations
- * happen here. The module has no runtime imports, so it also runs under any test runner; the
- * environment's file RPC is reached through `SddFileRpc`, built by `createEnvironmentSddFileRpc`
- * from the same atoms the task capsules use.
+ * happen here. A link that leaves the checkout is refused, but one that stays inside it is
+ * followed, so a read or write through it reaches its target. The module has no runtime imports,
+ * so it also runs under any test runner; the environment's file RPC is reached through
+ * `SddFileRpc`, built by `createEnvironmentSddFileRpc` from the same atoms the task capsules use.
  */
 
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -92,6 +94,8 @@ export class SddInstallError extends Error {
   }
 }
 
+/** Most file reads in flight at once; each read is a round trip to the environment. */
+export const SDD_READ_CONCURRENCY = 8;
 const MAX_FILES = 200;
 const MAX_PATH_LENGTH = 200;
 // The file RPC reads at most 1 MiB; a larger file could never be verified again.
@@ -290,9 +294,11 @@ export interface EnsureSddProtocolInput {
 /**
  * Makes the checkout hold exactly the bundled protocol, or throws `SddInstallError`. Safe to call
  * before every SDD send: when everything already verifies it performs reads only. Calls for one
- * environment, checkout and version are serialized in this client. The file RPC has no atomic
- * compare-and-swap, so another process editing the same folder at the same instant is not guarded
- * against; the next send detects any difference.
+ * environment, checkout and version are serialized in this client.
+ *
+ * Residual race: the file RPC has no create-exclusive write and no compare-and-swap. Every missing
+ * path is read again right before it is written, but a file another process creates or edits in
+ * the instant between that read and the write is replaced. The next send detects any difference.
  */
 export function ensureSddProtocol(input: EnsureSddProtocolInput): Promise<SddInstallResult> {
   const version = input.version ?? SDD_PROTOCOL_VERSION;
@@ -355,23 +361,19 @@ function resetAdvice(directory: string): string {
   );
 }
 
-/** `true` when the file is exactly `expected`, `false` when absent, otherwise throws. */
-async function verifyFile(
-  rpc: SddFileRpc,
-  cwd: string,
-  directory: string,
-  path: string,
-  expected: string,
-): Promise<boolean> {
-  const file = await readFile(rpc, cwd, path);
+function notWritable(directory: string, path: string): SddInstallError {
+  return new SddInstallError(
+    "not-writable",
+    `${path} is a link that leaves this checkout, or is too large to verify. ` +
+      resetAdvice(directory),
+    path,
+  );
+}
+
+/** `true` when the read is exactly `expected`, `false` when the file is absent, otherwise throws. */
+function judgeFile(file: SddFileRead, directory: string, path: string, expected: string): boolean {
   if (!file.exists) return false;
-  if (!file.writable)
-    throw new SddInstallError(
-      "not-writable",
-      `${path} is a link that leaves this checkout, or is too large to verify. ` +
-        resetAdvice(directory),
-      path,
-    );
+  if (!file.writable) throw notWritable(directory, path);
   if (file.contents !== expected)
     throw new SddInstallError(
       "tampered",
@@ -380,6 +382,77 @@ async function verifyFile(
       path,
     );
   return true;
+}
+
+/** Like `judgeFile` for the manifest, which has its own error code. */
+function judgeManifest(
+  file: SddFileRead,
+  directory: string,
+  path: string,
+  expected: string,
+): boolean {
+  if (!file.exists) return false;
+  if (!file.writable) throw notWritable(directory, path);
+  if (file.contents !== expected)
+    throw new SddInstallError(
+      "manifest-invalid",
+      `${path} does not match the SDD protocol bundled with this app (it was edited, or ` +
+        `written by another version). ${resetAdvice(directory)}`,
+      path,
+    );
+  return true;
+}
+
+interface Expectation {
+  readonly path: string;
+  readonly contents: string;
+}
+
+/**
+ * Reads every expectation with at most `SDD_READ_CONCURRENCY` calls in flight and judges them in
+ * list order, so which problem is reported never depends on which read finished first. After a
+ * read fails no new read starts. Resolves to whether each file is present and exact; with
+ * `requirePresent`, an absent file throws `verify-failed` instead.
+ */
+async function readAndJudge(
+  rpc: SddFileRpc,
+  cwd: string,
+  directory: string,
+  items: readonly Expectation[],
+  requirePresent: boolean,
+): Promise<boolean[]> {
+  const reads: (SddFileRead | undefined)[] = new Array(items.length);
+  const failures = new Map<number, SddInstallError>();
+  let next = 0;
+  const worker = async () => {
+    while (failures.size === 0 && next < items.length) {
+      const index = next++;
+      try {
+        reads[index] = await readFile(rpc, cwd, items[index]!.path);
+      } catch (error) {
+        failures.set(index, error as SddInstallError);
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(SDD_READ_CONCURRENCY, items.length) }, () => worker()),
+  );
+
+  // Reads start in list order and always finish, so every entry before the first failure is set.
+  const present: boolean[] = [];
+  for (const [index, item] of items.entries()) {
+    const failure = failures.get(index);
+    if (failure) throw failure;
+    const exact = judgeFile(reads[index]!, directory, item.path, item.contents);
+    if (!exact && requirePresent)
+      throw new SddInstallError(
+        "verify-failed",
+        `${item.path} was written but cannot be read back. The install is incomplete; send again.`,
+        item.path,
+      );
+    present.push(exact);
+  }
+  return present;
 }
 
 async function install(input: EnsureSddProtocolInput, version: string): Promise<SddInstallResult> {
@@ -391,51 +464,40 @@ async function install(input: EnsureSddProtocolInput, version: string): Promise<
   const manifestSource = serializeManifest(version, bundle);
 
   // The manifest decides whether this is a first or interrupted install or a finished one.
-  const manifest = await readFile(rpc, cwd, manifestPath);
-  if (manifest.exists) {
-    if (!manifest.writable)
-      throw new SddInstallError(
-        "not-writable",
-        `${manifestPath} is a link that leaves this checkout, or is too large to verify. ` +
-          resetAdvice(directory),
-        manifestPath,
-      );
-    if (manifest.contents !== manifestSource)
-      throw new SddInstallError(
-        "manifest-invalid",
-        `${manifestPath} does not match the SDD protocol bundled with this app (it was edited, or ` +
-          `written by another version). ${resetAdvice(directory)}`,
-        manifestPath,
-      );
-  }
+  const manifestExists = judgeManifest(
+    await readFile(rpc, cwd, manifestPath),
+    directory,
+    manifestPath,
+    manifestSource,
+  );
 
   // Check every file before writing any: one that differs fails the call with nothing changed.
-  const missing: string[] = [];
-  for (const [file, contents] of bundle) {
-    if (!(await verifyFile(rpc, cwd, directory, `${directory}/${file}`, contents)))
-      missing.push(file);
-  }
+  const expected: Expectation[] = [...bundle].map(([file, contents]) => ({
+    path: `${directory}/${file}`,
+    contents,
+  }));
+  const present = await readAndJudge(rpc, cwd, directory, expected, false);
 
-  const written: string[] = [];
-  for (const file of missing) {
-    const path = `${directory}/${file}`;
-    await writeFile(rpc, cwd, path, bundle.get(file)!);
-    written.push(path);
+  // A user can create or edit a missing path after the checks above, so each is read once more
+  // right before it is written. A path that now holds other bytes is never replaced.
+  const written: Expectation[] = [];
+  for (const [index, item] of expected.entries()) {
+    if (present[index]) continue;
+    const current = await readFile(rpc, cwd, item.path);
+    if (judgeFile(current, directory, item.path, item.contents)) continue;
+    await writeFile(rpc, cwd, item.path, item.contents);
+    written.push(item);
   }
   // Read back what was written, so the manifest never vouches for bytes that did not land.
-  for (const path of written) {
-    const file = path.slice(directory.length + 1);
-    if (!(await verifyFile(rpc, cwd, directory, path, bundle.get(file)!)))
-      throw new SddInstallError(
-        "verify-failed",
-        `${path} was written but cannot be read back. The install is incomplete; send again.`,
-        path,
-      );
-  }
+  await readAndJudge(rpc, cwd, directory, written, true);
 
-  if (!manifest.exists) {
-    await writeFile(rpc, cwd, manifestPath, manifestSource);
-    written.push(manifestPath);
+  const writtenPaths = written.map((item) => item.path);
+  if (!manifestExists) {
+    const current = await readFile(rpc, cwd, manifestPath);
+    if (!judgeManifest(current, directory, manifestPath, manifestSource)) {
+      await writeFile(rpc, cwd, manifestPath, manifestSource);
+      writtenPaths.push(manifestPath);
+    }
     const confirmed = await readFile(rpc, cwd, manifestPath);
     if (!confirmed.exists || confirmed.contents !== manifestSource)
       throw new SddInstallError(
@@ -447,13 +509,13 @@ async function install(input: EnsureSddProtocolInput, version: string): Promise<
 
   return {
     status:
-      written.length === 0
+      writtenPaths.length === 0
         ? "unchanged"
-        : written.length === bundle.size + 1
+        : writtenPaths.length === bundle.size + 1
           ? "installed"
           : "completed",
     directory,
-    written,
+    written: writtenPaths,
   };
 }
 
