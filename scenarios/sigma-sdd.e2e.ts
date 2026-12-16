@@ -379,6 +379,16 @@ test(
     const ui = studio(screen, browser, app.baseUrl ?? "", project);
     const sharedPreset = screen.getByLabel(/^(?:Team|SDD): Shared delivery$/);
     const off = screen.getByLabel("Team delegation off", { exact: true });
+    const workerInstructions = screen.getByLabel("Instructions for Workers");
+    const analystInstructions = screen.getByLabel("Instructions for Analyst");
+    const fromSdd = "Check assumptions against the existing tests.";
+    const fromTeam = "Cite the tests that justify each change.";
+    const sddOnly = "Record open questions in the requirements document.";
+    const sddSettingsContext = [
+      "depth: full (",
+      "write docs/features artifacts in Ukrainian",
+      "autoCommit is OFF: never stage or commit",
+    ];
 
     await t3.open(first);
     await ui.open({ timeout: 120_000 });
@@ -404,32 +414,68 @@ test(
     await sharedPreset.waitFor();
     await ui.open();
     await ui.mode("SDD");
+    await ui.choice("Depth", "Full").tap();
+    await ui.choice("Document language", "Українська").tap();
+    await ui.autoCommit.tap();
+    await ui.role("Workers").tap();
+    await workerInstructions.fill(fromSdd);
+    await ui.role("Analyst").tap();
+    await analystInstructions.fill(sddOnly);
     await ui.close();
 
     await t3.open(second);
     await sharedPreset.waitFor();
     await ui.open();
     await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await expect(ui.role("Analyst")).toHaveCount(0);
+    await expect(ui.choice("Depth", "Full")).toHaveCount(0);
+    await ui.role("Workers").tap();
+    await expect(workerInstructions).toHaveValue(fromSdd);
+    await workerInstructions.fill(fromTeam);
+    await expect
+      .poll(() => ui.savedProfile("Shared delivery"))
+      .toMatchObject({
+        sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false },
+        roles: {
+          workers: { instructions: fromTeam },
+          analyst: { instructions: sddOnly },
+        },
+      });
     await ui.close();
     await browser.reload();
     await ui.open({ timeout: 120_000 });
     await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.role("Workers").tap();
+    await expect(workerInstructions).toHaveValue(fromTeam);
     await ui.close();
     await sharedPreset.waitFor();
     await ui.send("Plan in the second chat");
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
     await expect(ui.blocks(CLEARED)).toHaveCount(0);
+    await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: fromTeam })).toHaveCount(1);
+    await screen.getByText("second fixture turn complete", { exact: true }).waitFor();
 
     await t3.open(first);
     await sharedPreset.waitFor();
     await ui.open();
     await expect(ui.choice("Mode", "SDD", true)).toHaveCount(1);
+    await expect(ui.choice("Depth", "Full", true)).toHaveCount(1);
+    await expect(ui.choice("Document language", "Українська", true)).toHaveCount(1);
+    await expect(ui.autoCommit).toBeChecked({ checked: false });
+    await ui.role("Workers").tap();
+    await expect(workerInstructions).toHaveValue(fromTeam);
+    await ui.role("Analyst").tap();
+    await expect(analystInstructions).toHaveValue(sddOnly);
     await ui.close();
     await ui.send("Write the spec in the first chat");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(0);
     await expect(ui.blocks(CLEARED)).toHaveCount(0);
+    for (const needle of [fromTeam, sddOnly, ...sddSettingsContext]) {
+      await expect(ui.blocks(SDD_BRIEF).filter({ hasText: needle }), needle).toHaveCount(1);
+    }
+    await expect(ui.blocks(fromSdd)).toHaveCount(0);
     await screen.getByText("second fixture turn complete", { exact: true }).waitFor();
 
     await ui.open();
@@ -453,6 +499,10 @@ test(
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(2);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
     await expect(ui.blocks(CLEARED)).toHaveCount(0);
+    await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: fromTeam })).toHaveCount(2);
+    for (const needle of [fromSdd, sddOnly, ...sddSettingsContext]) {
+      await expect(ui.blocks(needle), needle).toHaveCount(0);
+    }
   },
 );
 
