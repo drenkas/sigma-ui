@@ -16,12 +16,18 @@ task.
 
 ## Gate
 
-¦spec.md¦, ¦sad.md¦ and ≥1 Accepted ADR (or a recorded ADR waiver per
-[adr](adr.md)) exist and their gates are passed. Missing → stop and point at the
-producing stage. Read directly: spec §5 and §6, SAD §5, §6, §9 and §11, each ADR,
-and when present ¦data-model.md¦, ¦contracts/¦, ¦screens.md¦. ¦target_surfaces¦
-absent or empty → warn and treat as ¦[backend-service]¦; never emit ¦ui¦ tasks for
-an undeclared surface.
+The ¦spec¦, ¦sad¦ and ¦adr¦ gates are ¦passed¦ (¦waived¦ only where a stage file
+allows it). A **passed ¦adr¦ gate** is the requirement, not a number of ADR files:
+every SAD §9 decision that scored 2 of 3 is covered by an Accepted ADR or an
+explicit waiver, and with **zero** Accepted ADRs the gate stands only on a
+reviewer ¦CONCUR¦ or an explicit user waiver, both recorded ([adr](adr.md)).
+Every optional stage that ran (sequences, data, contracts, screens) is ¦passed¦ or
+skipped with a recorded reason. Anything missing → stop and point at the producing
+stage. Read directly: spec §5 and §6, SAD §5, §6, §9 and §11, each Accepted ADR and
+waiver row, and when present ¦data-model.md¦, ¦contracts/¦, ¦screens.md¦.
+¦target_surfaces¦ absent or empty → warn and treat as ¦[backend-service]¦; never
+emit ¦ui¦ tasks for an undeclared surface. ¦branch.base¦ must be recorded in
+¦.sdd.json¦ ([state](../state.md)); the lead bootstraps it at feature start.
 
 ## The rule for every task body
 
@@ -33,7 +39,10 @@ a link. An inline is a snapshot; the source always wins. Prose follows
 ¦artifactLanguage¦; machine fields and ids stay English; quotes stay in their
 source language. Read the **template from disk** before writing any task — a
 remembered shape silently reverts to link-only tasks (symptom: ¦## Why¦ / ¦## What¦
-/ ¦## Notes¦ instead of the nine sections).
+/ ¦## Notes¦ instead of the nine sections: Place in the sequence, Why, Inlined
+context, Data delta, API contract, Acceptance criteria, Checklist, Edge cases,
+Definition of Done). A task carries **no test package**: the test plan comes after
+the breakdown, assigns the packages, and RED records them ([red](red.md)).
 
 ## Steps
 
@@ -43,6 +52,13 @@ remembered shape silently reverts to link-only tasks (symptom: ¦## Why¦ / ¦##
    cli: app, ports; worker: domain, infra). A ¦ui¦ task names the existing
    components, tokens and styling it reuses, and cites the ¦SCR-NN¦ ids and states
    it builds from ¦screens.md¦. List 8–20 items for M, fewer for XS/S.
+   **Every task must be able to start with an honest failing test** — see the red
+   strategy per layer in [red](red.md). Hence: ¦tests¦ and ¦docs¦ items are **folded
+   into the behavior task** they verify or describe (a test added after the code
+   cannot fail first); a ¦wiring¦ or ¦migration¦ task stands alone only when it has
+   its own meaningful RED, otherwise wiring folds into the ¦app¦ / ¦ports¦ task it
+   connects. A ¦docs¦ task stands alone only when documentation is the feature's
+   deliverable and the repo has a docs check that can fail first.
 2. **Atomic check, in work and in context.** ≤1 day each. Count the non-empty
    lines from ¦## Why (user story)¦ through ¦## Acceptance criteria¦ against
    ¦context_budget¦: **S** ≤40 lines and ≤1 extra file; **M** ≤120 lines, 2–4
@@ -61,17 +77,20 @@ remembered shape silently reverts to link-only tasks (symptom: ¦## Why¦ / ¦##
    for the new validation pass", "migration applies and reverts cleanly"). No
    "done when I say so".
 5. **ACs and files.** ¦acs¦: the spec §5 ids it satisfies; ¦files_hint¦: files or
-   directories it touches. A migration task's hint is the **staged** pair
-   ¦docs/features/<slug>/migrations/<NN>_*¦, not a live path.
+   directories it is expected to touch — a **planning hint and a writer fence**, not
+   a record: evidence and resume use the files that actually changed
+   ([refactor-gate](refactor-gate.md)). A migration task's hint is the **staged**
+   pair ¦docs/features/<slug>/migrations/<NN>_*¦, not a live path.
 6. **Fill the body** from named sources: *Place in the sequence* ← DAG; *Why* ← spec
    §4 story verbatim; *Inlined context* ← spec §1 approach, §6 NFR, SAD §11 hard
    rules, SAD §5 building block, SAD §6 steps with error branches, ADR decision
    lines, ¦screens.md¦; *Data delta* ← only the touched entity and columns, or the
    literal "No DB changes."; *API contract* ← only touched operations, or "Internal
    — no API surface."; *Acceptance criteria* ← Given/When/Then of every id in
-   ¦acs¦ **verbatim** (tests assert these); *Edge cases* ← negative branches of
-   those ACs and SAD §6 error paths. Cut long chunks, mark ¦abridged¦, keep the link.
-   Record the file written as the task's ¦file¦ (repo-relative).
+   ¦acs¦ **verbatim** (tests assert these); *Checklist* ← ordered steps; *Edge
+   cases* ← negative branches of those ACs and SAD §6 error paths. Cut long chunks,
+   mark ¦abridged¦, keep the link. Record the file written as the task's ¦file¦
+   (repo-relative).
 7. **Estimate, owner, context budget** per task.
 8. **Emit ¦tasks.json¦** — the exact schema below, nothing added, nothing renamed.
 9. **Tracker and epic.** ¦_epic.md¦ with the DAG as a ¦flowchart¦ (validate it);
@@ -82,7 +101,7 @@ remembered shape silently reverts to link-only tasks (symptom: ¦## Why¦ / ¦##
     bind to one tracker.
 11. **Fresh review** of the breakdown (review role): atomicity, acyclic DAG,
     ¦blocks¦ = inverse of ¦deps¦, AC coverage, hard rules respected, inlined slices
-    match their sources.
+    match their sources, every task has an honest RED path.
 
 ## ¦tasks.json¦ contract (read by the gate stage)
 
@@ -118,31 +137,53 @@ remembered shape silently reverts to link-only tasks (symptom: ¦## Why¦ / ¦##
 
 - epic, tracker and one task file per task exist; every task is self-contained
   (non-empty Inlined context and Acceptance criteria; Data delta and API contract
-  carry a slice or the explicit "none"; signatures on every chunk);
+  carry a slice or the explicit "none"; signatures on every chunk) and has exactly
+  the nine sections, no test package;
 - ¦tasks.json¦ validates; every ¦acs¦ entry is a real spec §5 id; every task has
   ¦dod¦, ¦files_hint¦ and an existing ¦file¦;
-- every spec §5 AC is in some task's ¦acs¦; every task ≤1 day with an owner.
+- every spec §5 AC is in some task's ¦acs¦; every task ≤1 day with an owner; no
+  standalone ¦tests¦ task without a RED that can fail.
 
 ## Self-check (11 items)
 
 1. every task ≤1 day; 2. DAG acyclic, ≥1 parallel branch where the work allows;
-3. ¦blocks¦ is the exact inverse of ¦deps¦; 4. every task has ¦dod¦; 5. every
-Inlined context and Acceptance criteria non-empty; 6. no upstream reference
-without a signature; 7. inlined-line count inside the ¦context_budget¦ band, each
-L justified; 8. every ¦file¦ exists; 9. ¦acs¦ cover every spec §5 AC; 10.
-¦tasks.json¦ matches the contract exactly (key set, enums); 11. the ¦flowchart¦
-validates. The reviewer's report is added evidence.
+3. ¦blocks¦ is the exact inverse of ¦deps¦; 4. every task has ¦dod¦; 5. every task
+has the nine sections, Inlined context and Acceptance criteria non-empty; 6. no
+upstream reference without a signature; 7. inlined-line count inside the
+¦context_budget¦ band, each L justified; 8. every ¦file¦ exists; 9. ¦acs¦ cover
+every spec §5 AC; 10. ¦tasks.json¦ matches the contract exactly (key set, enums);
+11. the ¦flowchart¦ validates. The reviewer's report is added evidence.
 
 ## Evidence and gate
 
-¦document¦ evidence for ¦tasks.json¦, ¦tasks/¦ (every file hash), ¦review¦ evidence.
-Gate ¦tasks¦ → ¦passed¦. The lead creates ¦.sdd.json¦ ¦tasks.<id>¦ entries (step
-¦—¦).
+¦document¦ evidence for ¦tasks.json¦, ¦tasks/¦ (every file: ¦hash¦ and ¦shapeHash¦,
+below), ¦review¦ evidence. Gate ¦tasks¦ → ¦passed¦. The lead creates ¦.sdd.json¦
+¦tasks.<id>¦ entries (step ¦—¦).
+
+**Evidence stays true while statuses move.** ¦status¦ and ¦step¦ change all run
+long, so each file records ¦hash¦ (the file as is) and ¦shapeHash¦ (the file with the
+values of ¦status¦ and ¦step¦ blanked: in ¦tasks.json¦, the tracker's Status and
+Step columns, the task frontmatter).
+
+- A **legal update** — a lead status or step transition, or an inline edit the lead
+  makes with the user's approval (split, re-estimate, corrected inline slice) — is
+  written together with its refreshed evidence in **one** ¦.sdd.json¦ write: edit the
+  files, re-hash, append a ¦document¦ evidence entry that supersedes the old one,
+  point the gate at it. The gate stays ¦passed¦. An inline edit that changes deps,
+  ACs or an inlined slice also re-runs the self-check items it touches and the fresh
+  review.
+- On resume, a file whose ¦hash¦ differs but whose ¦shapeHash¦ matches, with status
+  agreeing across the three files and ¦.sdd.json¦, is a legal update that was cut off
+  before its refresh: refresh the evidence. A different ¦shapeHash¦ with no recorded
+  inline edit means the plan was changed from outside: gate ¦tasks¦ → ¦stale¦.
+- A **real upstream change** (the hash of a cited spec, SAD, ADR, data model,
+  contract or screens document differs) invalidates ¦tasks¦ and everything after it.
+  It is never refreshed away.
 
 ## Commit
 
-One commit for the whole model — ¦tasks.json¦ plus the entire ¦tasks/¦ directory:
-¦tasks: <slug> breakdown + tasks.json¦.
+One commit for the whole model — ¦tasks.json¦ plus the entire ¦tasks/¦ directory,
+enumerated as exact file paths: ¦tasks: <slug> breakdown + tasks.json¦.
 
 ## Links
 
@@ -156,18 +197,20 @@ export const TEST_PLAN_MD = md`
 
 **Role:** qa (with the user confirming levels). **Gate id:** ¦test-plan¦.
 **Output:** ¦docs/features/<slug>/test-plan.md¦ from
-[template](../templates/test-plan.md), or on ¦quick¦ an inline ¦## Test plan¦
-section in ¦spec.md¦ (coverage and edge-case tables only).
+[template](../templates/test-plan.md), or — only at ¦depth: quick¦ — an inline
+¦## Test plan¦ section in ¦spec.md¦ (coverage and edge-case tables only).
 
 The plan is written **before any test exists**. RED reads this map and writes the
 failing tests against it. It names test **levels** and **test packages**
 (repo-relative paths), never runners or tools; ¦commands.md¦ detects real
-commands.
+commands. The task documents carry no test package; this plan is where packages
+are planned, and RED records the final paths in ¦.sdd.json¦.
 
 ## Gate
 
-¦spec.md¦ exists (§5 ACs are the rows; §6 NFRs drive load). Read ¦data-model.md¦,
-SAD §6, ¦ux-flows.md¦ and ¦screens.md¦ when present.
+¦spec.md¦ exists (§5 ACs are the rows; §6 NFRs drive load) and the ¦tasks¦ gate is
+¦passed¦ (each AC's task and layer decide which level can fail first). Read
+¦data-model.md¦, SAD §6, ¦ux-flows.md¦ and ¦screens.md¦ when present.
 
 ## Levels (fixed vocabulary)
 
@@ -180,15 +223,19 @@ add ¦component¦ (states from ¦screens.md¦), ¦visual-regression¦ (web), and
 
 ## Steps
 
-1. **Target.** Quick (or XS/S) → inline ¦## Test plan¦ in the spec; otherwise
-   ¦test-plan.md¦. Bootstrap it and write rows as they are decided.
+1. **Target.** Depth decides, not size: ¦depth: quick¦ → inline ¦## Test plan¦ in
+   the spec; ¦standard¦ and ¦full¦ → ¦test-plan.md¦ even for XS and S features.
+   Bootstrap it and write rows as they are decided.
 2. **Core mapping — the user chooses the level per AC.** For each §5 AC propose
    default levels (pure rule → unit; behaviour against an owned dependency →
    integration; full story flow → e2e; boundary shape → contract; UI piece →
    component; user-facing flow → e2e-through-UI) and confirm with the user; an AC
    may fan out to several levels. The user's choice is authoritative and is what
-   RED implements. Name each test from the AC's intent ("over-quota request is
-   rejected"), not a framework idiom. **Zero uncovered ACs.**
+   RED implements, but every chosen level must be able to **fail before the code
+   exists** (red strategy per layer in [red](red.md)); a migration or wiring AC
+   needs a level that exercises the real dependency or entry point. Name each test
+   from the AC's intent ("over-quota request is rejected"), not a framework idiom.
+   **Zero uncovered ACs.**
 3. **Test package column.** For every row write the **planned test package**: the
    repo-relative file or directory where those tests will live, derived from the
    conventions in ¦architecture-map.md¦ and sibling tests ("next to the code" or
@@ -201,7 +248,8 @@ add ¦component¦ (states from ¦screens.md¦), ¦visual-regression¦ (web), and
 5. **Integration strategy.** Default: an ephemeral real dependency (throwaway
    container), not a mocked store. State seed strategy (factories or fixtures
    matching ¦data-model.md¦) and cleanup boundary (per test or per suite); no
-   cleanup means flaky suites.
+   cleanup means flaky suites. Name the dependency each integration row needs, so
+   RED can tell "dependency missing" from "test wrong".
 6. **NFR → load.** One scenario per **numeric** NFR (rate, duration, metric,
    threshold). No numeric NFR → ¦<!-- N/A: no numeric NFR to load-test. -->¦ — never
    invent one.
@@ -221,7 +269,8 @@ add ¦component¦ (states from ¦screens.md¦), ¦visual-regression¦ (web), and
 1. every §5 AC id appears in the coverage table; 2. every error and authorization
 AC has its own row; 3. every Level ∈ the vocabulary; 4. zero tool names;
 5. every row has a test package path; 6. load section carries rate + duration +
-metric + threshold or the N/A literal; 7. target placement matches depth.
+metric + threshold or the N/A literal; 7. target placement matches depth (inline
+only at ¦quick¦).
 
 ## Evidence and gate
 
@@ -244,7 +293,7 @@ export const RED_MD = md`
 **Role:** qa — a **fresh delegate that will not write the task's GREEN**.
 **Per task**, in dependency order. **Output:** failing test(s) in the test package
 named by [test-plan](test-plan.md), a classified first run, and lead-recorded RED
-evidence. No production code, ever.
+evidence. No production code, ever — and the lead writes no tests either.
 
 ## Gate
 
@@ -252,43 +301,88 @@ evidence. No production code, ever.
 (¦tasks.json¦ and ¦.sdd.json¦), never as remembered. Detect the commands first
 ([commands](../commands.md)).
 
+## Writer baseline and delta (every writer in stages 13–15)
+
+The tree is rarely clean, and the lead's own status files are dirty at every step,
+so "clean at baseline" cannot be the test. Instead, **before each writer**, record
+a baseline: the fingerprint (¦git hash-object -- <path>¦, ¦deleted¦ if gone) of every
+path in ¦git status --porcelain --untracked-files=all¦. **After the writer**, take
+the same map; the **delta** is every path that is new or whose fingerprint changed.
+
+- delta ⊆ the writer's allowed paths, else it is a violation: report it to the user,
+  never revert it and never commit it;
+- a path in ¦foreignDirty¦ (dirty or untracked when the feature started, not
+  SDD's) must still carry its start fingerprint; a changed one is a violation;
+- dirty files that are SDD's own (task docs, status files, earlier uncommitted
+  tests) are fine at baseline; only what the writer changed is judged;
+- after accepting a writer, the lead adds each delta path to ¦ownedWrites¦ with its
+  new fingerprint, so the commit later is accounted for ([git](../git.md)).
+
+## Red strategy per layer
+
+An honest RED fails **because the behavior is missing**, through the public door of
+the layer. Never fake it: no ¦assert false¦, no skipped or empty test, no assertion
+that cannot fail, no production stub broken on purpose, no failure caused by the
+environment.
+
+| Layer | RED is |
+|---|---|
+| domain, app | unit test through the module's public entry point asserting the AC outcome |
+| ports | handler or contract test through the real entry point: input in, observable outcome out |
+| infra | integration test against the real ephemeral dependency |
+| ui | component test (states from ¦screens.md¦) or e2e-through-UI; a visual baseline alone is not red |
+| migration | integration test that applies the live migrations tree and asserts the schema or constraint the AC needs; fails because it is absent. Apply and revert is checked at GREEN |
+| wiring | test through the composition root or entry point (route reachable, handler resolved, config loaded) that fails because the part is not connected |
+| tests, docs | never standalone: the planner folds them into the behavior task. A docs-only deliverable needs a docs check that fails first |
+
+Needs a dependency that is missing (database, runtime) and no unit-level RED covers
+the AC: the task is ¦blocked¦ with ¦dependency-missing: <what>¦ and the lead asks
+the user. If no meaningful failing test can be written at all: ¦blocked¦ with
+¦no-red: <why>¦, and the user restructures the task. Neither is waivable.
+
 ## Steps
 
 1. **SELECT.** Pick the next task whose deps are done; set the task ¦in_progress¦,
    step ¦SELECT¦ (three status files in one write: ¦tasks.json¦, tracker row, task
-   frontmatter; plus ¦.sdd.json¦ step). Take the git baseline.
+   frontmatter; plus ¦.sdd.json¦ step; evidence refreshed in the same write, see
+   [tasks](tasks.md)). Take the writer baseline.
 2. **Brief the qa delegate** ([roles.md](../roles.md)): the task file path (its
    brief — ACs verbatim, data delta, API slice, edge cases), the test-plan rows for
-   its ACs with the chosen levels and packages, the detected test command, the
-   sibling test to imitate, and the allowed write paths (test files only). If the
-   task has no ¦file¦ (older breakdown), say so and work from spec §5 and the plan.
+   its ACs with the chosen levels and packages, the red strategy row for the task's
+   layer, the detected test command, the sibling test to imitate, and the allowed
+   write paths (exact test files or the test package; nothing else). If the task has
+   no ¦file¦ (older breakdown), say so and work from spec §5 and the plan.
 3. **Write tests first** at the level the plan chose, in the repo's test
    conventions (detected from a sibling test, never assumed). Assert the
    **business-observable outcome** the AC names, not implementation detail (no
-   private internals, no exact SQL). If a stub is needed to compile, it goes in the
-   test scaffold, not the production package.
+   private internals, no exact SQL). Put the AC id in each test's name or tag, so
+   the trace is greppable. If a stub is needed to compile, it goes in the test
+   scaffold, not the production package.
 4. **Run and classify the first run**, stating it on its own line before the quoted
    failure:
    - **GOOD red** — compiles, runs, fails on an assertion or "not implemented".
    - **BAD red** — the test itself won't compile or references a wrong symbol: fix
      the test, re-run, re-classify.
    - **false-pass** — green before any production code: the test is too weak; strengthen it.
-   - **NON-red** — skipped because a dependency is unavailable: record it; still write
-     the unit-level RED so the task is drivable locally.
+   - **NON-red** — skipped because a dependency is unavailable: record it, never
+     count it as red or green; write the unit-level RED where one exists, else apply
+     the blocked rules above.
 5. **Report** ¦Classification: GOOD red¦ (exact strings), test paths, run command,
    the quoted failing line (assertion with expected vs actual, or the undefined
-   symbol).
-6. **Lead verifies independently:** read the test files from disk, check each AC
-   of the task is asserted, **run the test command yourself**, and see the same
-   failure. A test that fails for the wrong reason, or asserts nothing, goes back.
+   symbol), and for each AC id the test that asserts it.
+6. **Lead verifies independently:** compute the delta against the baseline (only
+   test files), read the test files from disk, check each AC of the task is asserted,
+   **run the test command yourself**, and see the same failure. A test that fails
+   for the wrong reason, or asserts nothing, goes back.
 7. **Accept and pin.** Record ¦test-run¦ evidence (command, exit code, quoted line,
-   hashes of the test files) → ¦.sdd.json¦ ¦tasks.<id>.red¦, ¦testFiles¦,
-   ¦testPackages¦; update the test-plan row's package if QA corrected it. Set step
-   ¦GREEN¦. From now on the tests are **frozen**: GREEN may not edit them.
+   ¦acTrace¦, hashes of the test files, the delta) → ¦.sdd.json¦ ¦tasks.<id>.red¦,
+   ¦testFiles¦, ¦testPackages¦; update the test-plan row's package if QA corrected
+   it. Add the delta to ¦ownedWrites¦. Set step ¦GREEN¦. From now on the tests are
+   **frozen**: GREEN may not edit them.
 
-A task whose only RED is NON-red and which has no unit coverage cannot be driven by
-TDD locally: add the unit-level RED, and let the integration RED land where the
-dependency exists (say so in the report).
+¦acTrace¦ is the explicit AC-to-test map every ¦test-run¦ evidence entry carries:
+¦[{ "ac": "AC-02", "path": "<test file>", "test": "<test name>" }]¦, one entry per
+AC id of the task per asserting test.
 
 ## When the test seems wrong
 
@@ -301,13 +395,13 @@ downstream gates stale ([state.md](../state.md)).
 
 - GOOD red reproduced by the lead; every AC in the task's ¦acs¦ is asserted by ≥1
   test; tests live in the planned (or recorded corrected) package;
-- ¦red¦ evidence with command, exit, quoted failure and test file hashes.
+- ¦red¦ evidence with command, exit, quoted failure, ¦acTrace¦ and test file hashes.
 
 ## Self-check (5 items)
 
 1. classification line present and ¦GOOD red¦; 2. lead re-run shows the same
-failure; 3. every ¦acs¦ id is asserted (grep AC id or intent name in the tests);
-4. no production file changed (git status vs baseline); 5. hashes recorded.
+failure; 3. every ¦acs¦ id is asserted and listed in ¦acTrace¦; 4. delta touches
+test files only, no ¦foreignDirty¦ path changed; 5. hashes recorded.
 
 ## Evidence and gate
 
@@ -328,36 +422,52 @@ Next: [green](green.md). Plan: [test-plan](test-plan.md). Commands:
 export const GREEN_MD = md`
 # Stage 14 — green (minimal code, tests frozen)
 
-**Role:** workers (or ui for ¦ui¦ tasks) — a delegate **other than the RED author**.
-**Per task.** **Output:** the least production code that turns the quoted failing
-test green. The tests are frozen.
+**Role:** workers (or ui for ¦ui¦ tasks) — a delegate **other than the RED author**;
+a fresh qa delegate then **verifies** the result. **Per task.** **Output:** the
+least production code that turns the quoted failing test green. The tests are
+frozen. The lead edits no production code and no tests.
 
 ## Gate
 
-RED evidence accepted for the task; step ¦GREEN¦; no other writer active.
+RED evidence accepted for the task; step ¦GREEN¦; no other writer active; writer
+baseline taken ([red](red.md) §Writer baseline and delta).
 
 ## Steps
 
-1. **Migration tasks first promote** the staged files: copy
-   ¦docs/features/<slug>/migrations/<NN>_*¦ into the live migrations tree, assigning
-   the real sequence number or timestamp per the repo's convention (¦architecture-map.md¦
-   §Migrations), in ordinal order; then apply and revert them to prove
-   reversibility. Staged originals stay in place.
+1. **Migration tasks first promote** the staged files — done by the worker, never
+   the lead: copy ¦docs/features/<slug>/migrations/<NN>_*¦ into the live migrations
+   tree, assigning the real sequence number or timestamp per the repo's convention
+   (¦architecture-map.md¦ §Migrations), in ordinal order; then apply and revert them
+   to prove reversibility. Staged originals stay in place.
 2. **Brief the worker:** task file path (read first — ACs verbatim, data delta, API
    slice, edge cases, hard rules), the RED handover (test paths, run command, quoted
-   failing line), the allowed paths (¦files_hint¦ only), the frozen test paths and
-   hashes, sibling code to imitate. A ¦ui¦ task also gets its ¦screens.md¦ sections and
-   the design-system inventory (reuse; a ¦NEW¦ component is registered back).
+   failing line), the allowed paths (¦files_hint¦ only, plus the live migration
+   files), the frozen test paths and hashes, sibling code to imitate. A ¦ui¦ task also
+   gets its ¦screens.md¦ sections and the design-system inventory (reuse; a ¦NEW¦
+   component is registered back).
 3. **GREEN:** write the **least** code that makes the quoted failure pass. No
-   speculative generality, no unrelated edits, nothing outside ¦files_hint¦, no
+   speculative generality, no unrelated edits, nothing outside the allowed paths, no
    renumbering of migrations. Re-run the test; confirm the quoted failure is green
    and nothing else broke.
 4. **Report** files changed, commands run with exits, and the final line
-   ¦Status: GREEN¦ or ¦Status: ESCALATED — <reason>¦.
-5. **Lead verifies:** re-hash the frozen tests (any change is a violation —
-   report to the user, do not accept), compare ¦git status¦ with the baseline (only
-   allowed paths changed), and **run the test command yourself**. Set step
-   ¦REFACTOR¦ then; record ¦test-run¦ evidence in ¦.sdd.json¦ ¦tasks.<id>.green¦.
+   ¦Status: GREEN¦ or ¦Status: ESCALATED — <reason>¦. The worker's claim is not
+   evidence.
+5. **Independent verification by a fresh qa delegate** that wrote neither this RED
+   nor this GREEN. It is read-only (it may run commands, it writes nothing) and gets
+   the task file, the frozen test paths and hashes, the baseline and the worker's
+   report. It re-hashes the frozen tests (any change is a violation), computes the
+   delta against the baseline (only allowed paths; ¦foreignDirty¦ untouched), runs
+   the test command and each ¦acTrace¦ test, and confirms every AC of the task now
+   passes, no test is skipped, disabled or weakened, and the diff does not hard-code
+   the tests' inputs. Its report ends ¦STATUS: DONE¦ with the exact commands,
+   exits, pass summary and per-AC results, or ¦FINDINGS¦.
+6. **The lead records.** Re-read the files and re-compute the hashes itself; take
+   the exit codes and summary from the qa report (re-run the command only when the
+   report lacks the exact command, exit or summary, or looks inconsistent). Record
+   ¦test-run¦ evidence with ¦acTrace¦, the delta, hashes and the verifier's
+   identity in ¦.sdd.json¦ ¦tasks.<id>.green¦, add the delta to ¦ownedWrites¦, set
+   step ¦REFACTOR¦. A violation or a ¦FINDINGS¦ report goes back to a worker (or to
+   the user for a violation); nothing is accepted on the worker's word.
 
 ## Escalation ladder (when GREEN stays red)
 
@@ -367,8 +477,9 @@ RED evidence accepted for the task; step ¦GREEN¦; no other writer active.
    (or if the role's configuration already lists an escalation); never switch
    silently ([core.md](../core.md) rule 4).
 3. Split the task into two with a dependency edge, each with its own RED; update
-   ¦tasks.json¦, the task files and the tracker so the DAG stays the source of truth.
-   Splitting changes the plan: tell the user and re-run the tasks self-check.
+   ¦tasks.json¦, the task files and the tracker so the DAG stays the source of truth
+   (a legal inline edit, [tasks](tasks.md)). Splitting changes the plan: tell the
+   user and re-run the tasks self-check.
 4. If the code is right and the **test encodes a wrong AC**: stop and ask. Never
    weaken the test.
 5. Otherwise set the task ¦blocked¦ with step and reason and stop the run (default).
@@ -377,20 +488,20 @@ RED evidence accepted for the task; step ¦GREEN¦; no other writer active.
 
 ## Exit
 
-- the previously failing tests pass; frozen test hashes unchanged; only allowed
-  paths changed; ¦green¦ evidence recorded.
+- the previously failing tests pass in the qa verifier's run; frozen test hashes
+  unchanged; delta ⊆ allowed paths; ¦green¦ evidence recorded by the lead.
 
 ## Self-check (4 items)
 
-1. quoted failure now passes (lead re-run, exit 0); 2. frozen tests unchanged;
-3. changed paths ⊆ ¦files_hint¦ (plus the promoted migrations); 4. no skipped or
-disabled test added.
+1. every ¦acTrace¦ test passes (verifier run, exit 0); 2. frozen tests unchanged;
+3. delta ⊆ ¦files_hint¦ plus the promoted migrations, no ¦foreignDirty¦ path
+touched; 4. no skipped or disabled test added.
 
 ## Evidence and gate
 
-¦test-run¦ evidence with the command, exit code, pass summary and the hashes of the
-frozen tests, stored in ¦.sdd.json¦ ¦tasks.<id>.green¦. Task step ¦REFACTOR¦ then
-¦GATE¦ ([refactor-gate](refactor-gate.md)).
+¦test-run¦ evidence with the command, exit code, pass summary, ¦acTrace¦, the delta
+and the hashes of the frozen tests, stored in ¦.sdd.json¦ ¦tasks.<id>.green¦. Task
+step ¦REFACTOR¦ then ¦GATE¦ ([refactor-gate](refactor-gate.md)).
 
 ## Commit
 
@@ -406,18 +517,21 @@ export const REFACTOR_GATE_MD = md`
 # Stage 15 — refactor, gate, commit (per task)
 
 **Role:** workers (refactor), lead (gate, status, commit). **Output:** a clean gate
-and, when allowed, one commit per task.
+and, when allowed, one commit per task. The lead edits no production code and no
+tests; it writes state, statuses, the stage documents and handoffs.
 
 ## Refactor
 
 Optional and small: names, extraction, de-duplication, re-running the tests after
-each change. A refactor that goes red and is not trivially fixable is **undone by
-hand** (editing the delegate's own change back), not by git; the task's job is
-GREEN. Tests stay frozen.
+each change, with its own writer baseline. A refactor that goes red and is not
+trivially fixable is **undone by the same worker, by hand** (editing its own change
+back), never by git and never by the lead; the task's job is GREEN. Tests stay
+frozen.
 
 ## Gate (the task is not done until this is clean)
 
-Run with the detected commands ([commands](../commands.md)); record each result:
+The lead runs the detected commands ([commands](../commands.md)) and records each
+result:
 
 | Gate | Rule |
 |---|---|
@@ -428,7 +542,8 @@ Run with the detected commands ([commands](../commands.md)); record each result:
 
 Any hard-gate failure means the task is not done: fix (a new GREEN or REFACTOR
 delegate) or escalate per [green](green.md). Record ¦test-run¦ evidence with
-commands, exits, hashes of the changed files and test files →
+commands, exits, ¦acTrace¦, and the **actual changed files**: the union of the RED,
+GREEN and REFACTOR deltas, each with its hash (never ¦files_hint¦) →
 ¦.sdd.json¦ ¦tasks.<id>.gate¦.
 
 ## Status protocol (the lead writes three files and ¦.sdd.json¦ at each transition)
@@ -438,7 +553,8 @@ commands, exits, hashes of the changed files and test files →
 | task picked | ¦in_progress¦ / ¦SELECT¦ |
 | qa dispatched | ¦in_progress¦ / ¦RED¦ |
 | RED accepted | ¦in_progress¦ / ¦GREEN¦ |
-| worker green and verified | ¦in_progress¦ / ¦REFACTOR¦, then ¦GATE¦ |
+| worker reports GREEN, qa verifies | ¦in_progress¦ / ¦GREEN¦ |
+| qa verification recorded | ¦in_progress¦ / ¦REFACTOR¦, then ¦GATE¦ |
 | independent per-task check dispatched (optional) | ¦review¦ / ¦REVIEW¦ |
 | gate clean, commit about to run | ¦done¦ / ¦COMMIT¦ — set **before** the commit so it rides in it |
 | commit fails | ¦blocked¦ / ¦COMMIT — <first line>¦ — never leave ¦done¦ with commits on and no commit |
@@ -447,14 +563,23 @@ commands, exits, hashes of the changed files and test files →
 
 The three status files are ¦tasks.json¦ ¦status¦, the ¦tasks/tracker.md¦ row (Status
 and Step columns), and the task file frontmatter (¦status¦ and ¦step¦). Only the
-lead edits them. ¦step¦ never goes into ¦tasks.json¦.
+lead edits them, and each transition refreshes the ¦tasks¦ gate evidence in the same
+write ([tasks](tasks.md) §Evidence and gate). ¦step¦ never goes into ¦tasks.json¦.
 
 ## Commit (lead alone, serial, in dependency order)
 
-If [git.md](../git.md) allows (autoCommit true and consent valid): after the gate,
-with the task ¦done¦ in the status files, stage and commit **only this task's exact
-paths** — production files, tests, its task document, the tracker, ¦tasks.json¦ and
-¦.sdd.json¦ — each clean at baseline:
+If [git.md](../git.md) allows (¦autoCommit¦ true **and** consent recorded once for
+this feature and branch): after the gate, with the task ¦done¦ in the status files:
+
+1. **Account for the paths.** The commit set is exact file paths, never directories:
+   the task's actual changed files, its task document, the tracker, ¦tasks.json¦ and
+   ¦.sdd.json¦. Each must be in ¦ownedWrites¦ with a fingerprint equal to the file
+   now (nothing touched it after SDD's last write) and absent from ¦foreignDirty¦.
+   Status files are dirty at every baseline by design; they pass because they are
+   owned, not because they were clean. A path that is in ¦foreignDirty¦ **and** was
+   changed by SDD holds someone else's uncommitted edits: never commit it partially,
+   stop and ask the user. An unaccounted extra path is never added.
+2. **Commit** only that set:
 
 ¦¦¦text
 <type>(<slug>): <task title>
@@ -466,37 +591,55 @@ SDD-AC: AC-02
 SDD-AC: AC-04
 ¦¦¦
 
-One ¦SDD-AC¦ per AC the task satisfied; one ¦SDD-Task¦ per task. A compile-coupled
-lane gets one gate and one commit with every task's trailers. Verify with
-¦git show --stat¦ and store the sha in ¦.sdd.json¦ ¦tasks.<id>.commit¦ and a ¦commit¦
-evidence entry. If the hook fails, show its output, set ¦blocked¦, stop.
+   One ¦SDD-AC¦ per AC the task satisfied; one ¦SDD-Task¦ per task. A compile-coupled
+   lane gets one gate and one commit with every task's trailers.
+3. **Verify and record.** ¦git show --stat¦ lists exactly the accounted set; store
+   the sha in ¦.sdd.json¦ ¦tasks.<id>.commit¦, mark those ¦ownedWrites¦ entries
+   committed, add a ¦commit¦ evidence entry. If the hook fails, show its output, set
+   ¦blocked¦, stop.
 
 When commits are off or consent is missing: no staging. Leave the task ¦done¦ on
 the strength of the gate evidence, set ¦commit: null¦, and list the task's exact
-paths and a ready-to-run commit command in the handoff. Resume re-validates such a
-¦done¦ ([state.md](../state.md) §Resume).
+paths (from ¦ownedWrites¦, never ¦foreignDirty¦) and a ready-to-run commit command
+in the handoff. Resume re-validates such a ¦done¦ from the recorded **actual changed
+files** ([state.md](../state.md) §Resume).
+
+## Later edits to shared files
+
+Tasks may touch the same file. When a later task's delta includes a path in an
+earlier task's gate evidence, then after the later task's gate the lead re-runs the
+earlier task's recorded commands (its ¦acTrace¦ tests, through a fresh qa verifier
+when code changed). Green and every AC still asserted → refresh: a new ¦test-run¦
+evidence entry with the new hashes, ¦tasks.<id>.gate¦ pointing at it, status
+unchanged, committed history untouched. Red → the earlier task goes ¦review¦ / step
+¦GATE¦ with the reason, and the later task's commit waits for the user. Resume
+applies the same rule when a recorded path no longer matches: changed by a later
+SDD task (see ¦ownedWrites¦) → this procedure; changed by anyone else → surface it
+to the user, nothing is refreshed silently.
 
 ## Exit
 
 - unit green, integration green or labelled NON-red with the reason, lint and vet
   clean per the detected commands;
-- status files, tracker and ¦.sdd.json¦ agree; evidence recorded;
-- commit made (or its absence explained).
+- status files, tracker and ¦.sdd.json¦ agree; evidence recorded with actual
+  changed files;
+- commit made for exactly the accounted paths (or its absence explained).
 
-## Self-check (5 items)
+## Self-check (6 items)
 
 1. gate evidence has unit exit 0 and a recorded integration result or NON-red;
 2. status in ¦tasks.json¦, tracker and task file are identical;
 3. commit message carries ¦SDD-Task¦ and one ¦SDD-AC¦ per ¦acs¦ id (when committed);
-4. committed paths ⊆ the task's exact paths; baseline-dirty paths excluded;
-5. no ¦in_progress¦ left behind.
+4. committed paths = the accounted set: all owned, fingerprints current, none in
+¦foreignDirty¦; 5. no ¦in_progress¦ left behind; 6. every earlier task sharing a
+changed path was re-verified.
 
 ## Evidence and gate
 
 Each task's gate evidence (¦tasks.<id>.gate¦) holds the unit, integration, lint and
-vet runs; the task passes only when the Exit conditions above hold. There is no
-feature-level gate id here: the document gates are closed, and the whole change is
-judged by the ¦review¦ gate.
+vet runs and the actual changed files; the task passes only when the Exit conditions
+above hold. There is no feature-level gate id here: the document gates are closed,
+and the whole change is judged by the ¦review¦ gate.
 
 ## After the last task
 
@@ -513,26 +656,40 @@ Commands: [commands](../commands.md). Tracker: [template](../templates/tasks/tra
 export const REVIEW_MD = md`
 # Stage 16 — review (fresh, read-only, whole feature)
 
-**Role:** review — a fresh context that did not write the feature's code or tests;
+**Role:** review — a fresh delegate that did not write the feature's code or tests;
 the lead records. **Gate id:** ¦review¦. **Output:**
 ¦docs/features/<slug>/_review/review-<date>.md¦ from
-[template](../templates/review.md). Never skipped at any depth.
+[template](../templates/review.md). Never skipped at any depth, never self-done:
+the lead reading its own work is not a review.
 
 Distinct from the per-task gate: this is the cross-cutting pass a human reviewer
 would do on the whole change, with fresh eyes.
 
 ## Gate
 
-An implemented change exists: tasks ¦done¦ with commits, or (commits off) a
-non-empty working-tree change and green gate evidence for every task. Nothing to
-review → run the delivery loop first.
+An implemented change exists: every task ¦done¦ with valid evidence (commits, or with
+commits off the gate evidence still matching its recorded changed files), and
+¦branch.base¦ is recorded in ¦.sdd.json¦. No recorded base → stop and ask the user
+which commit the feature started from; never guess. Nothing to review → run the
+delivery loop first. The review delegate must be fresh and must not be any delegate
+that wrote a RED, GREEN or REFACTOR of this feature (check the evidence ¦source¦
+entries). If the host cannot provide one, say so: the review cannot be replaced and
+the feature cannot ship.
 
-## Scope
+## Scope — the whole diff from the recorded base
 
-- Commits on: the feature's commits, ¦git diff <base>..HEAD¦ where base is the
-  branch point (¦git merge-base HEAD <default-branch>¦), plus the ¦SDD-AC¦ trailers.
-- Commits off: the exact path lists recorded in the gate evidence of every task and
-  the diff against HEAD for them; the trace uses evidence instead of commit shas.
+Always the **recorded ¦branch.base¦**, never a merge-base against some default
+branch, so it holds on the default branch too, with commits on or off:
+
+- ¦git diff <branch.base>¦ — committed, staged and unstaged tracked changes in one
+  diff — plus ¦git log <branch.base>..HEAD¦ for the ¦SDD-Task¦ / ¦SDD-AC¦ trailers;
+- every **untracked** file from ¦git status --porcelain --untracked-files=all¦,
+  read in full (a diff does not show them);
+- ¦foreignDirty¦ paths that SDD never wrote are listed as **out of scope** and
+  named in the record; they are not reviewed as the feature's own;
+- the **diff fingerprint** recorded as evidence: ¦git diff <branch.base>¦ hashed
+  together with each untracked path and its hash. A later change to any of it makes
+  the review ¦stale¦.
 
 The reviewer reads only; the lead may hand it the command outputs, but the reviewer
 re-reads files itself.
@@ -541,68 +698,82 @@ re-reads files itself.
 
 Read from disk: ¦spec.md¦ (§4, §5 — the **whole** AC set, not just the diff's
 trailers), ¦sad.md¦ §6, ¦data-model.md¦, ¦contracts/¦, ¦ux-flows.md¦, ¦screens.md¦,
-Accepted ADRs, the test plan, ¦tasks.json¦, ¦.sdd.json¦ evidence, and the diff.
-Report cited findings only: ¦- **[stage-N] headline** — file:line; AC: id|n/a;
-problem; suggested¦, or ¦REVIEW_CLEAN: <scope>¦. Judge against the artifacts, not
-taste (if the spec says hide existence, a not-found style response is correct).
+Accepted ADRs and waivers, the test plan, ¦tasks.json¦, ¦.sdd.json¦ evidence, and the
+scope above. Report cited findings only: ¦- **[stage-N] headline** — file:line;
+AC: id|n/a; problem; suggested¦, or ¦REVIEW_CLEAN: <scope>¦. Judge against the
+artifacts, not taste (if the spec says hide existence, a not-found style response is
+correct).
 
 **Stage 1 — does it do what the spec says (blocks ship).**
 - *AC compliance*: for each claimed AC, does the code produce the observable
   outcome and does a test assert **that outcome** (not a tautology)?
 - *End-to-end trace — the backstop.* For **every** §4 story and **every** §5 AC:
   story → ≥1 AC → §6 flow; AC → §6 flow or branch → data model → contract →
-  task (¦acs¦) → **test package and test** → **commit** (trailer) or recorded gate
-  evidence → code. Cover every declared surface; a UI AC traces ux flow → screens
-  state → ¦ui¦ task → component or e2e-through-UI test. An AC with a marker
-  "added-by-fix" is traced at least as strictly as the rest. Report each AC whose
-  chain breaks anywhere, even if the diff never mentions it.
+  task (¦acs¦) → **test package and test** (the evidence ¦acTrace¦ names the AC id)
+  → **commit** (trailer) or recorded gate evidence → code. Cover every declared
+  surface; a UI AC traces ux flow → screens state → ¦ui¦ task → component or
+  e2e-through-UI test. An AC with a marker "added-by-fix" is traced at least as
+  strictly as the rest. Report each AC whose chain breaks anywhere, even if the diff
+  never mentions it.
 - *Contract fidelity*: the change honours the data model, the contracts and the
   Accepted ADRs.
 
-**Stage 2 — quality (usually non-blocking).** Conventions per layer, UI reuse of the
-design system (and the built screens match ¦screens.md¦ states), error and edge
-handling, security (identity from the session not input, no new injection or leak,
-no secrets logged), module boundaries and untouched tests, test adequacy beyond the
-happy path.
+**Stage 2 — quality (non-blocking, may be accepted).** Conventions per layer, UI
+reuse of the design system (and the built screens match ¦screens.md¦ states), error
+and edge handling, security (identity from the session not input, no new injection
+or leak, no secrets logged), module boundaries and untouched tests, test adequacy
+beyond the happy path.
 
 For a large diff fan out one reviewer per dimension, sequentially or together (all
 read-only), then merge.
 
 ## Steps
 
-1. **Scope** the diff and write the AC claim list from trailers/evidence.
+1. **Scope** the diff as above and write the AC claim list from trailers/evidence.
 2. **Dispatch** the reviewer(s). An idle signal without a report is not a verdict;
    pull the report before continuing.
 3. **Drop uncited findings.** Keep findings with ¦file:line¦ and a concrete reason.
 4. **Create the review record** before the first question, then resolve each
    finding with the user, appending it with its verdict immediately:
-   **Fix now** (the lead adds or reopens a task, goes back through
-   [red](red.md) and [green](green.md), and the review is re-run on the changed
-   surface), **Defer** (spec §8 row with owner and due; the spec change makes
-   upstream gates stale only if an AC changed), **Not an issue** (record why).
-   Never ship with an unresolved stage-1 finding.
+   - **stage-1:** only **Fix now** — the lead adds or reopens a task, goes back
+     through [red](red.md) and [green](green.md), and a fresh review is re-run on the
+     changed surface. It closes when that report no longer has it, or the reviewer
+     withdraws it in writing after seeing the lead's evidence. The lead and the user
+     cannot dismiss, defer or accept a stage-1 finding. A flaw in the AC itself is a
+     spec change with the user and makes downstream gates stale.
+   - **stage-2:** **Fix now** (as above), **Defer** (spec §8 row with owner and due),
+     or **Accept** with the reason as a ¦user-decision¦ (the only findings that may
+     be accepted).
 5. **Fill the trace table** in the record: one row per AC — story, flow, task, test
-   package, test name, commit (or evidence id), result.
-6. **Set the verdict** ¦PASS¦ or ¦CHANGES REQUESTED¦.
+   package, test name, commit (or evidence id), result ✓. A row that cannot be ✓ is a
+   stage-1 finding.
+6. **Set the verdict** ¦PASS¦ or ¦CHANGES REQUESTED¦. ¦PASS¦ needs a final fresh
+   report on the current tree with **zero** stage-1 findings and every stage-2
+   finding fixed, deferred or accepted.
 
 ## Exit
 
-- the reviewer ran over the whole feature, not per task;
-- every AC and every user story is traced or explicitly deferred with owner and due;
-- every finding is fixed, deferred or dismissed with a reason; no open stage-1
-  finding;
-- the record exists with a verdict.
+- an independent fresh reviewer ran over the whole feature from ¦branch.base¦, not
+  per task, with the working tree and untracked files included;
+- every AC and every user story is traced end to end;
+- no open stage-1 finding; every stage-2 finding is fixed, deferred or accepted
+  with a reason;
+- the record exists with a verdict, the reviewer's identity and the diff fingerprint.
 
-## Self-check (4 items)
+## Self-check (5 items)
 
 1. every spec §5 AC id appears in the trace table; 2. every row has a test package,
-a test and a commit or evidence id (or a recorded deferral); 3. every finding has a
-resolution; 4. the verdict literal is ¦PASS¦ or ¦CHANGES REQUESTED¦.
+a test and a commit or evidence id; 3. every finding has a resolution and no
+stage-1 finding is open; 4. the verdict literal is ¦PASS¦ or ¦CHANGES REQUESTED¦;
+5. the fingerprint in the record equals the tree now.
 
 ## Evidence and gate
 
-¦review¦ evidence (the report and the record, hashed). Gate ¦review¦ → ¦passed¦ only
-on ¦PASS¦. ¦CHANGES REQUESTED¦ keeps it ¦open¦ and sends the lead back to the loop.
+¦review¦ evidence: the final report and the record (hashed), the reviewer's
+¦{providerInstanceId, model, options}¦ and fresh-context statement, and the diff
+fingerprint. Gate ¦review¦ → ¦passed¦ only on ¦PASS¦ and a fingerprint that still
+matches. ¦CHANGES REQUESTED¦ keeps it ¦open¦ and sends the lead back to the loop.
+The gate cannot be waived.
 
 ## Commit
 
@@ -629,10 +800,12 @@ it. It never merges, and never pushes or opens a PR unless the user asks for tha
 
 ## Gate
 
-¦review¦ gate ¦passed¦ (verdict ¦PASS¦). Otherwise: run [review](review.md) first,
-or the user may explicitly accept shipping without it — record their words as a
-¦user-decision¦ (a recorded waiver of this gate only; the review floor in
-[depth.md](../depth.md) still means you recommend against it).
+The ¦review¦ gate is ¦passed¦ on an **actual independent review**: ¦review¦ evidence
+from a fresh reviewer, verdict ¦PASS¦, **no open stage-1 finding** (only stage-2
+findings may remain, each fixed, deferred or accepted), and a diff fingerprint equal
+to the tree now. Anything else — no review, a self-review, a stale review, an open
+stage-1 finding — means run [review](review.md) first. **The user cannot waive
+this**; if the user insists, say it is not possible and what would unblock it.
 
 ## Steps
 
@@ -646,12 +819,14 @@ or the user may explicitly accept shipping without it — record their words as 
    compiled.
 2. **Changelog entry.** What changed and why (link the spec and key ADRs), how to
    use it (from the contract), operational notes (migration to run, flags,
-   rollback), ACs delivered. Partner-facing if the change is.
+   rollback), ACs delivered. Partner-facing if the change is. The lead may write
+   this document (it is a stage document, not production code).
 3. **PR body.** Summary, ACs satisfied, links to spec, SAD, ADRs, data model,
    contracts, the ¦SDD-Task¦ commit list (¦git log --grep SDD-Task¦), verification
    evidence, operational notes.
-4. **Branch state.** Report the current branch. If work sits on the default branch,
-   say so and offer a branch name; do not switch or create one unasked.
+4. **Branch state.** Report the current branch and ¦branch.base¦. If work sits on
+   the default branch, say so and offer a branch name; do not switch or create one
+   unasked.
 5. **Propose the forge command** (¦gh pr create¦, ¦glab mr create¦, or the branch and
    body for manual creation) based on the remote. **Propose, do not run.** Push and
    PR creation need the user's explicit request; merging to the default branch is
@@ -677,8 +852,9 @@ merge was run.
 
 ## Commit
 
-If allowed: ¦ship: <slug> changelog¦. The PR body is output for the user, not a
-repo file, unless they ask.
+If allowed: ¦ship: <slug> changelog¦ with the exact accounted paths only
+(¦CHANGELOG-entry.md¦, ¦.sdd.json¦). The PR body is output for the user, not a repo
+file, unless they ask.
 
 ## Links
 
@@ -712,7 +888,8 @@ Integration tests use an ephemeral real dependency. When it is unavailable the
 run is **NON-red**: it counts as neither red nor green, is labelled in the
 evidence, and is surfaced in handoffs and the review record. Ask the user whether a
 missing dependency blocks the task or is acceptable for now; never report it as
-passed.
+passed. A migration or wiring task whose only honest RED needs the missing
+dependency is ¦blocked¦, never driven by a fake test ([stages/red.md](stages/red.md)).
 
 ## Test packages
 
@@ -728,6 +905,8 @@ the gate.
 
 Every command evidence entry records the exact command, the working directory,
 exit code, the relevant output lines (the assertion for RED, the summary for
-GREEN), and the hashes of the test files involved. Re-run commands yourself; a
-delegate's claim alone is never evidence.
+GREEN), the hashes of the test files involved, and the ¦acTrace¦ (AC id → test
+file and test name). Evidence comes from an **independent run**: the lead's own run
+for RED and the gate, a fresh qa verifier's run for GREEN. The claim of the
+delegate that wrote the code or the test is never evidence by itself.
 `;
