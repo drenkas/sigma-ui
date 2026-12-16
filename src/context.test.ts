@@ -5,21 +5,28 @@ import {
   buildSddBrief,
   DEFAULT_SDD_SETTINGS,
   SDD_CONTEXT_REMINDER,
-  SDD_ROLE_IDS,
   type SddProfile,
 } from "./sdd/profile";
+import type { TeamRole } from "./teams/teams";
 
 type Message = { role: string; text: string };
 type Setup = [team: string, capsule: string | undefined, sdd?: boolean];
 
+const OFF_ROLE: TeamRole = { enabled: false, members: [], instructions: "" };
+
+const OFF_ROLES: SddProfile["roles"] = {
+  analyst: OFF_ROLE,
+  architect: OFF_ROLE,
+  planner: OFF_ROLE,
+  research: OFF_ROLE,
+  workers: OFF_ROLE,
+  ui: OFF_ROLE,
+  qa: OFF_ROLE,
+  review: OFF_ROLE,
+};
+
 function profile(name = "Spec flow", depth: "quick" | "full" = "full"): SddProfile {
-  return {
-    name,
-    roles: Object.fromEntries(
-      SDD_ROLE_IDS.map((roleId) => [roleId, { enabled: false, members: [], instructions: "" }]),
-    ) as SddProfile["roles"],
-    sdd: { ...DEFAULT_SDD_SETTINGS, depth },
-  };
+  return { name, roles: OFF_ROLES, sdd: { ...DEFAULT_SDD_SETTINGS, depth } };
 }
 
 const BRIEF = buildSddBrief(profile());
@@ -186,7 +193,7 @@ describe("detach and switching with SDD", () => {
     );
     expect(team).toContain("Review team");
     expect(sdd).toContain(BRIEF);
-    expect(sdd.endsWith(`${SDD_CONTEXT_REMINDER}\n</sigma_context>`)).toBe(true);
+    expect(sdd?.endsWith(`${SDD_CONTEXT_REMINDER}\n</sigma_context>`)).toBe(true);
   });
 });
 
