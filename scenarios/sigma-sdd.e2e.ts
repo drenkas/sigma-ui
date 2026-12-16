@@ -385,6 +385,7 @@ test(
     await ui.close();
     await ui.send("Write the spec");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await screen.getByText("second fixture turn complete", { exact: true }).waitFor();
     const first = await ui.installed();
 
     // The user edits a bundled file in place. Sigma must not overwrite it or send around it.
