@@ -325,7 +325,8 @@ test(
     for (const needle of [
       "depth: standard (",
       "write docs/features artifacts in English",
-      "autoCommit is ON: ask the user once per feature and branch",
+      "autoCommit is ON",
+      "ask the user once per feature and branch for explicit permission to commit",
     ]) {
       await expect(ui.blocks(needle), needle).toHaveCount(1);
     }
