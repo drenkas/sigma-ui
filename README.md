@@ -132,7 +132,7 @@ Presets are saved locally per environment. Editing a preset affects every chat u
 
 SDD adds the roles **Analyst**, **Architect** and **Planner** to **Research**, **Workers**, **UI**, **QA** and **Review**. Assign models as in a team. A role with no model, or switched off, runs as a fresh delegate with no model preference and is marked degraded. Sigma never changes a model silently. An assigned model that is unavailable is reported to you.
 
-The lead interviews you, then moves one feature through spec, design, tasks, implementation and verification. It does not write documents or code itself. Fresh delegates do that, one editing delegate at a time and each reviewed by a new reviewer.
+The lead interviews you, then moves one feature through spec, design, tasks, implementation and verification. The lead writes only the documents the protocol assigns to its stage and the state file, never code or tests. Fresh delegates write the rest, one editing delegate at a time and each reviewed by a new reviewer.
 
 | Setting | What it does |
 | --- | --- |
@@ -140,9 +140,9 @@ The lead interviews you, then moves one feature through spec, design, tasks, imp
 | **Document language** | English (default) or Ukrainian for the feature documents. Code and identifiers stay English. |
 | **Auto-commit** | On by default. The lead asks once per feature and branch for explicit permission, then commits the documents and each verified task. With it off, nothing is staged or committed. |
 
-- **Checks are advisory.** The models run the checks between stages. They are not gates, so read the results yourself.
+- **Gates are model-directed.** The protocol tells the models to run gates and checks between stages. Sigma does not enforce them, so read the results yourself.
 - **Shipping is separate.** Permission to commit is not permission to push, open a PR, merge or deploy. The lead asks each time.
-- **Scope.** SDD sends from a single lead in a regular message and works in the one checkout that chat resolves to. A generated [Team workflow](#workflows) is not available for SDD.
+- **Scope.** SDD sends from a single lead in a regular message and works only in the one existing checkout that chat resolves to. A generated [Team workflow](#workflows) is not available for SDD.
 - **Full brief every time.** Every regular message repeats the whole SDD brief and a reminder to re-read the protocol files, so the lead keeps the roles, models and settings after a compacted context. Expand **Sigma context** to see it. This costs the brief’s size on each message.
 
 #### Protocol files and state
@@ -151,7 +151,9 @@ Before a regular SDD message is sent, Sigma installs or verifies the protocol in
 
 Each feature keeps its documents and a lead-owned `.sdd.json` state file in `docs/features/<slug>/`. A new message resumes from the recorded stage. Only the lead edits that file.
 
-If the installed files differ from the bundled ones, Sigma refuses to send and names the file. It never overwrites your edits. To recover, copy any change you want to keep elsewhere, then move or delete `.sigma/sdd/1/` (or restore it from version control) and send again. The protocol installs fresh, and missing files from an interrupted install are written on the next send. Maintainers must bump `SDD_PROTOCOL_VERSION` in `src/sdd/install.ts` whenever the bundled content changes. A new version installs beside the old one.
+Sigma checks the whole package before it writes anything, and checks again just before it creates each missing file. If an installed file differs from the bundled one, including a file you created or edited in the meantime, Sigma refuses to send and names the file instead of replacing it. T3’s file API has no exclusive create or compare-and-swap, so a change made in the instant between that last check and the write can still be overwritten. A link that points outside the checkout is refused, but a link that stays inside it is followed, so Sigma reads and writes its target.
+
+To recover, copy any change you want to keep elsewhere, then move or delete `.sigma/sdd/1/` (or restore it from version control) and send again. The protocol installs fresh, and missing files from an interrupted install are written on the next send. Maintainers must bump `SDD_PROTOCOL_VERSION` in `src/sdd/install.ts` whenever the bundled content changes. A new version installs beside the old one.
 
 #### Example
 
@@ -166,7 +168,7 @@ Answer the lead’s questions. It writes the documents in `docs/features/payment
 The methodology is adapted from [genkovich/sdd](https://github.com/genkovich/sdd/tree/b7e1e6ecdb9e38e1bccede006af7890f6d52a1f0). Sigma’s version differs from the original:
 
 - It needs no plugin, developer config or slash commands. The lead follows bundled files in `.sigma/sdd/1/`.
-- The design stage requires ADR 2/3 or a reviewed waiver, and the SAD has 12 sections.
+- The design stage needs an architecture decision record (ADR) for each decision that meets at least two of three tests: it is irreversible, it spans several modules, and it has real alternatives. If no ADR is written for such a decision, a reviewer or you must waive it explicitly with a reason. The SAD has 12 sections.
 - It requires a test plan, test-first (TDD) work and review evidence.
 
 It does not claim compatibility with the original plugin.
