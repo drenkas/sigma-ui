@@ -3,7 +3,7 @@ import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildAgentLog, deriveAgentGraph } from "./agentGraphModel";
+import { buildAgentLog, deriveAgentGraph, subagentRole, subagentTask } from "./agentGraphModel";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -85,6 +85,28 @@ describe("agent graph", () => {
     });
     expect(capped.nodes).toHaveLength(2);
     expect(capped.omitted).toBe(3);
+  });
+
+  it("reads a delegated child's role from the line T3 puts before its task", () => {
+    const prompt = "Act as the review sub-agent for this task.\n\nCheck the diff.";
+    expect(subagentRole({ prompt })).toBe("review");
+    expect(subagentRole({ prompt: "Act as the test sub-agent for this task.\n\nRun it." })).toBe(
+      "test",
+    );
+    expect(subagentTask(prompt)).toBe("Check the diff.");
+    expect(subagentRole({ prompt: "Check the diff." })).toBeNull();
+    expect(subagentRole({ prompt: "Act as the general sub-agent for this task.\n\nX" })).toBeNull();
+    expect(subagentRole({ prompt: "", promptOmitted: true })).toBeNull();
+    expect(
+      subagentRole({
+        prompt: "Act as the design sub-agent for this task. Fix the layout…",
+        promptOmitted: true,
+      }),
+    ).toBe("design");
+    const inline = "Act as the review sub-agent for this task. Check the diff.";
+    expect(subagentRole({ prompt: inline })).toBeNull();
+    expect(subagentTask(inline)).toBe(inline);
+    expect(subagentRole(null)).toBeNull();
   });
 
   it("logs each run with its own prompt and reply, newest first", () => {

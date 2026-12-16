@@ -34,12 +34,31 @@ import { AgentLogList } from "./AgentLogList";
 import {
   buildAgentLog,
   deriveAgentGraph,
+  subagentRole,
+  subagentTask,
   type AgentGraphNode,
   type AgentGraphNodeKind,
 } from "./agentGraphModel";
 
 const FAILED_STATUSES = new Set(["failed", "error"]);
 const RUNNING_STATUSES = new Set(["running", "starting", "preparing", "waiting", "pending"]);
+
+function roleLabel(node: AgentGraphNode, resolve: MessageResolver) {
+  switch (subagentRole(node.subagent)) {
+    case "implementation":
+      return resolve(msg({ context: "agent graph node, a team role" })`Worker`);
+    case "review":
+      return resolve(msg({ context: "agent graph node, a team role" })`Review`);
+    case "design":
+      return resolve(msg({ context: "agent graph node, a team role" })`UI`);
+    case "test":
+      return resolve(msg({ context: "agent graph node, a team role" })`QA`);
+    case "research":
+      return resolve(msg({ context: "agent graph node, a team role" })`Research`);
+    default:
+      return null;
+  }
+}
 
 function kindLabel(node: AgentGraphNode, resolve: MessageResolver) {
   switch (node.kind) {
@@ -53,13 +72,16 @@ function kindLabel(node: AgentGraphNode, resolve: MessageResolver) {
         : resolve(msg({ context: "agent graph node, a forked thread" })`Fork`);
     case "subagent":
     case "task":
-      return resolve(msg({ context: "agent graph node" })`Subagent`);
+      return roleLabel(node, resolve) ?? resolve(msg({ context: "agent graph node" })`Subagent`);
     case "transfer":
       return resolve(msg("Context transfer"));
-    case "remote":
-      return node.subagent?.remoteChild
+    case "remote": {
+      const where = node.subagent?.remoteChild
         ? resolve(msg`Runs on ${{ label: node.subagent.remoteChild.label }}`)
         : resolve(msg("Linked environment"));
+      const role = roleLabel(node, resolve);
+      return role ? `${role} · ${where}` : where;
+    }
   }
 }
 
@@ -330,7 +352,7 @@ function AgentGraphDetails(props: {
         <>
           {subagent.prompt && subagent.promptOmitted !== true ? (
             <DetailSection title={gt({ context: "the instructions a subagent was given" })`Task`}>
-              <Excerpt text={subagent.prompt} />
+              <Excerpt text={subagentTask(subagent.prompt)} />
             </DetailSection>
           ) : null}
           {subagent.result && subagent.resultOmitted !== true ? (

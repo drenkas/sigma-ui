@@ -19,6 +19,7 @@ import {
   PanelsTopLeftIcon,
   ListChecksIcon,
   CheckIcon,
+  SearchIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -70,12 +71,14 @@ import {
 } from "./teams";
 
 const ROLE_ICONS = {
+  research: SearchIcon,
   workers: CodeXmlIcon,
   review: ScanEyeIcon,
   ui: PanelsTopLeftIcon,
   qa: ListChecksIcon,
 };
 const ROLE_LABELS = {
+  research: msg({ context: "team role that searches files and the web, read-only" })`Research`,
   workers: msg({ context: "team role that implements the work" })`Workers`,
   review: msg({ context: "team role that reviews the work" })`Review`,
   ui: msg({ context: "team role for user interface work" })`UI`,
@@ -417,7 +420,7 @@ function TeamProfileEditor(props: {
       <div
         role="group"
         aria-label={gt`Team roles`}
-        className="grid grid-cols-4 gap-1 rounded-xl bg-muted/60 p-1"
+        className="grid grid-cols-5 gap-1 rounded-xl bg-muted/60 p-1"
       >
         {TEAM_ROLE_IDS.map((id) => {
           const active = profile.roles[id].enabled && profile.roles[id].members.length > 0;

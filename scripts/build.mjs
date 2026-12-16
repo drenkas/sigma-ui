@@ -13,6 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { detectInstalledVersion } from "./installed.mjs";
 import { fetchSource, resolveRelease } from "./upstream.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -120,12 +121,24 @@ export async function publish(output, destination, pin) {
 
 async function main(args) {
   const keep = args.includes("--keep-source");
-  const positional = args.filter((arg) => arg !== "--keep-source");
-  const update = positional.length === 2 && positional[0] === "update";
-  if (positional.length && !update)
-    throw new Error("Usage: npm run build or npm run update -- <version>");
+  const pinned = args.includes("--pinned");
+  const positional = args.filter((arg) => arg !== "--keep-source" && arg !== "--pinned");
+  const explicit = positional.length === 2 && positional[0] === "update";
+  if (positional.length && !explicit)
+    throw new Error("Usage: npm run build [-- --pinned] or npm run update -- <version>");
   const current = JSON.parse(await readFile(pinPath, "utf8"));
-  const pin = update ? await resolveRelease(positional[1]) : current;
+  let target = explicit ? positional[1] : current.version;
+  if (!explicit && !pinned) {
+    const installed = await detectInstalledVersion();
+    if (installed === null) {
+      console.log("No installed T3 Code app found. Building the pinned version", current.version);
+    } else if (installed !== current.version) {
+      console.log("Installed T3 Code is", installed + "; pinned is", current.version);
+      target = installed;
+    }
+  }
+  const update = target !== current.version || explicit;
+  const pin = update ? await resolveRelease(target) : current;
   if (pin.version === current.version && pin.commit !== current.commit) {
     throw new Error("The release tag moved. Verify the upstream commit before changing the pin.");
   }

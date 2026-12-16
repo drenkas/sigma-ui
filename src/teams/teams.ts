@@ -8,11 +8,12 @@ import type {
   ServerProviderModel,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { readLocalStorageValue } from "~/hooks/useLocalStorage";
 
-export const TEAM_ROLE_IDS = ["workers", "review", "ui", "qa"] as const;
+export const TEAM_ROLE_IDS = ["research", "workers", "review", "ui", "qa"] as const;
 export type TeamRoleId = (typeof TEAM_ROLE_IDS)[number];
 
 const TeamOptionSchema = Schema.Struct({
@@ -38,10 +39,14 @@ const TeamRoleSchema = Schema.Struct({
 });
 export type TeamRole = typeof TeamRoleSchema.Type;
 
+export const EMPTY_ROLE: TeamRole = { enabled: false, members: [], instructions: "" };
+
 const TeamProfileSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   roles: Schema.Struct({
+    /** Added after the first presets were saved; those read it as off. */
+    research: TeamRoleSchema.pipe(Schema.withDecodingDefault(Effect.succeed(EMPTY_ROLE))),
     workers: TeamRoleSchema,
     review: TeamRoleSchema,
     ui: TeamRoleSchema,
@@ -70,8 +75,6 @@ export function readTeamsStore(environmentId: EnvironmentId): TeamsStore {
   return readLocalStorageValue(teamsStorageKey(environmentId), EMPTY_TEAMS_STORE, TeamsStoreSchema);
 }
 
-export const EMPTY_ROLE: TeamRole = { enabled: false, members: [], instructions: "" };
-
 export function createTeamProfile(input: {
   id: string;
   name: string;
@@ -81,6 +84,7 @@ export function createTeamProfile(input: {
     id: input.id,
     name: input.name,
     roles: {
+      research: EMPTY_ROLE,
       workers: input.firstWorker
         ? { enabled: true, members: [input.firstWorker], instructions: "" }
         : EMPTY_ROLE,
@@ -195,10 +199,15 @@ const ROLE_BRIEF: Record<
   TeamRoleId,
   { title: string; taskRole: OrchestratorMcpTaskRole; duty: string }
 > = {
+  research: {
+    title: "Research",
+    taskRole: "research",
+    duty: "Gather facts before and during the work: search the code and files, read docs, and search the web. Read-only: tell each child not to edit files, change state or commit. Ask for findings with sources: file paths with line numbers, URLs. Research before planning when the answer depends on facts you do not have.",
+  },
   workers: {
     title: "Workers",
     taskRole: "implementation",
-    duty: "Implement the work. Split it into independent parts, one child per part. Use isolation 'worktree' when more than one child edits files.",
+    duty: "Implement the work. Split it into independent parts and give each part its own child, running them in parallel. Reuse the same target for several children when there are more parts than listed models.",
   },
   review: {
     title: "Review",
@@ -216,6 +225,19 @@ const ROLE_BRIEF: Record<
     duty: "Verify behavior end to end, run the relevant tests, and report what passed and what failed with evidence.",
   },
 };
+
+const LEAD_ONLY_ORCHESTRATES = [
+  "Lead rules, set by the user: you only orchestrate and plan. They override any default instruction to do small work yourself, including fixing small review findings. Do not do the work yourself:",
+  "- If delegate_task seems missing, look for it before you give up: Claude loads it with ToolSearch `select:mcp__t3-code__delegate_task`; Codex has it on the `t3-code-direct` server. Then call orchestrator_capabilities. If it still fails, quote the exact error, suggest starting a new chat, and stop; do not do the work yourself.",
+  "- Do not edit code or files, not even small changes or small review findings. Delegate every change, to Workers when they are on.",
+  "- Do not read, search or browse files, docs or the web yourself. Delegate it, to Research when it is on, and ask for a short summary of only what you need to decide or plan.",
+  "- Check results through Review and QA when they are on, not by reading the code yourself. Each re-check is a new delegate_task.",
+  "- Run independent tasks in parallel: start every independent delegate_task before you wait for any of them. This holds within one role too: split a role's work into independent parts, one child per part, and reuse a target for several children when there are more parts than models. Run work in order only when a part needs another part's result.",
+  `- Use isolation "worktree" for every child that edits files while another child edits files or runs builds and tests in the same project, so they cannot overwrite each other. Read-only children stay on "shared". A worktree starts from the last commit, so uncommitted changes are not in it; when the children need them, ask the user to commit them first.`,
+  "- Tell every worktree child to finish its own worktree before it reports done: (1) commit its changes on its branch; (2) merge your current branch into its branch, resolve conflicts and rerun the relevant tests; (3) from your checkout, fast-forward your branch to its branch (`git merge --ff-only <its branch>`), and if that fails because another child merged first, repeat step 2; (4) remove its worktree (`git worktree remove <its path>`) and delete its branch (`git branch -d <its branch>`). Give it your checkout path and branch name in the task. It reports the merged commit, or stops and reports when the merge cannot be finished safely and leaves the worktree in place.",
+  `- If no listed role fits a task, delegate it with role "general" and no target.`,
+  "- Give tasks to delegate_task children. Only when a separate line of work should continue in its own chat, the user allows you to start a new top-level thread for it with t3_thread_launch; say why when you do.",
+].join("\n");
 /* oxlint-enable t3code/no-untranslated-copy */
 
 function memberTarget(member: TeamMember): string {
@@ -244,6 +266,7 @@ export function buildTeamBrief(profile: TeamProfile): string {
   });
   return [
     `Team "${profile.name.trim() || "Team"}": you are the lead. Plan the work, delegate it with delegate_task to the roles below using each target exactly as written, then integrate the results and report. Each child sees only its task, so make every task self-contained. Roles not listed are off.`,
+    LEAD_ONLY_ORCHESTRATES,
     ...sections,
   ].join("\n\n");
 }

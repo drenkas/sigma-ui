@@ -112,6 +112,7 @@ Open **Orchestration** beside the model picker and turn it on. The model you cho
 
 | Role | Example instruction for the checkout change |
 | --- | --- |
+| **Research** | Read-only. Find every place that retries a payment and check the provider’s idempotency-key docs. Cite files and URLs. |
 | **Workers** | Trace the retry path and reuse the payment key across attempts. |
 | **Review** | Check the integrated diff for duplicate charges and race conditions. |
 | **UI** | Preserve form values and return keyboard focus to the retry button. |
@@ -121,7 +122,7 @@ Try sending this as an ordinary chat message in the capsule.
 
 > A customer sees a timeout after submitting payment. Trace what happens when they click Retry. Fix any path that could charge them twice, then show the test that proves it.
 
-The lead receives the selected models and instructions. Actual delegation depends on the lead’s access to T3’s `delegate_task` tool and the selected providers.
+The lead receives the selected models and instructions. With a team on, the lead only plans and orchestrates. It is told not to edit code or search files and the web itself, to delegate that work and ask for short summaries, and to start new chats when a separate line of work needs one. It starts independent tasks in parallel, including several children for one role, reusing a model when there are more parts than models. Children that edit files alongside other children run in their own worktree. Each one commits, merges the lead’s branch into its own, fast-forwards the lead’s branch, then removes its worktree and branch. A worktree starts from the last commit, so commit changes the children need first. Actual delegation depends on the lead’s access to T3’s `delegate_task` tool and the selected providers.
 
 Presets are saved locally per environment. Editing a preset affects every chat using it on that device. A chat’s explicit choice, including **Off**, takes priority over the capsule team, then **Default team for this project**.
 
@@ -150,19 +151,20 @@ The saved workflow keeps a copy of the models and instructions. Later preset edi
 
 ## Updates
 
-**When Sigma UI changes**, run `git pull --ff-only` from a clean checkout. Check the updated [version file](t3-version.json) against your installed T3 version. If they match, rebuild in place.
+**After any update**, whether you pulled Sigma UI changes with `git pull --ff-only` or T3 Code updated itself, rebuild:
 
 ```sh
 npm run build
 ```
 
-**When T3 Code changes**, check **About T3 Code** and substitute the installed version below, without the leading `v`.
+On macOS the build reads the version of the T3 Code app in `/Applications` or `~/Applications` and builds for it. If that differs from the [version file](t3-version.json), it resolves the official tag, builds against its commit and updates `t3-version.json` locally once the build succeeds. Select the new `dist/<version>` folder from **View → Use Custom Frontend…**. Earlier version folders remain available if you return to a matching desktop version.
+
+When no app is found, as on Linux, the build uses the pinned version. With several T3 Code apps on different versions, it stops and asks you to choose. To build a specific release, pass it without the leading `v`. To ignore the installed app and keep the pin, add `--pinned`.
 
 ```sh
 npm run update -- 0.1.16
+npm run build -- --pinned
 ```
-
-The updater resolves the official tag and builds against its commit. A successful version change updates `t3-version.json` locally. Select the new `dist/<version>` folder from **View → Use Custom Frontend…**. Earlier version folders remain available if you return to a matching desktop version.
 
 New T3 releases can change the integration points. If an update fails, restore the bundled frontend while you resolve the mismatch.
 

@@ -8,6 +8,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
+  OrchestratorMcpTaskRole,
   ProviderApprovalDecision,
   ThreadId,
 } from "@t3tools/contracts";
@@ -61,6 +62,29 @@ const MAX_NODES = 80;
 
 const shellStatus = (shell: OrchestrationV2ThreadShell | null) =>
   shell === null ? null : (shell.activityRunStatus ?? shell.status);
+
+/**
+ * The role delegate_task gave a child. T3 records it only as this first line of the prompt,
+ * followed by a blank line; a settled record may carry a one-line preview instead, where the
+ * blank line became a space, or no prompt at all, which leaves the role unknown.
+ */
+const ROLE_LINE = "Act as the (implementation|research|review|design|test) sub-agent for this task\\.";
+const ROLE_PREFIX = new RegExp(`^${ROLE_LINE}\\n\\n`);
+const ROLE_PREFIX_PREVIEW = new RegExp(`^${ROLE_LINE}(?:\\s|$)`);
+
+export function subagentRole(
+  subagent: Pick<OrchestrationV2Subagent, "prompt" | "promptOmitted"> | null,
+): Exclude<OrchestratorMcpTaskRole, "general"> | null {
+  if (!subagent) return null;
+  const pattern = subagent.promptOmitted === true ? ROLE_PREFIX_PREVIEW : ROLE_PREFIX;
+  const match = pattern.exec(subagent.prompt);
+  return match ? (match[1] as Exclude<OrchestratorMcpTaskRole, "general">) : null;
+}
+
+/** The task as the lead wrote it, without the role line the server prepends. */
+export function subagentTask(prompt: string): string {
+  return prompt.replace(ROLE_PREFIX, "");
+}
 
 /**
  * The agents around one thread, from data the client already holds: the relationship graph the

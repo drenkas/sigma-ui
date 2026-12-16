@@ -1,6 +1,8 @@
 import type { TeamProfile, TeamRoleId } from "./teams/teams";
 
 const duties: Record<TeamRoleId, string> = {
+  research:
+    "Research the task read-only: search the code, files and web, and report findings with sources. Do not edit files, change state or commit.",
   workers: "Implement the requested changes, taking earlier work into account.",
   ui: "Implement the UI and check accessibility and layout.",
   review: "Review the changes for regressions and report findings without editing files.",
@@ -8,13 +10,17 @@ const duties: Record<TeamRoleId, string> = {
 };
 
 export function teamWorkflowSteps(profile: TeamProfile) {
-  return (["workers", "ui", "review", "qa"] as const).flatMap((role) => {
+  return (["research", "workers", "ui", "review", "qa"] as const).flatMap((role) => {
     const config = profile.roles[role];
     if (!config.enabled) return [];
     return config.members.map(({ instanceId, model, options, label }, index) => ({
       name: `${role}-${index + 1}`,
       label,
-      instruction: config.instructions.trim() || duties[role],
+      // Research stays read-only whatever the preset adds.
+      instruction:
+        role === "research"
+          ? [duties.research, config.instructions.trim()].filter(Boolean).join("\n")
+          : config.instructions.trim() || duties[role],
       model: { instanceId, model, options },
     }));
   });
