@@ -63,13 +63,13 @@ import {
   TRACKER_TEMPLATE,
 } from "./stages/templates-delivery";
 
-/** Integer version of the bundled methodology; also the install directory name. */
-export const SDD_PROTOCOL_VERSION = 1;
+/**
+ * Integer written to `.sdd.json` `version` by the bundled methodology. The installer
+ * (`install.ts`) owns the install folder version (`.sigma/sdd/<version>/`); both are 1 today.
+ */
+export const SDD_STATE_VERSION = 1;
 
-/** Where a separate installer places the files, relative to the project root. */
-export const SDD_INSTALL_DIR = ".sigma/sdd/1";
-
-/** Entry file the chat prompt points the lead at (relative to `SDD_INSTALL_DIR`). */
+/** Entry file the chat prompt points the lead at (relative to the installed protocol folder). */
 export const SDD_ENTRY_FILE = "core.md";
 
 /** Per-feature state file, relative to the project root, with the feature slug filled in. */
@@ -147,8 +147,8 @@ export const SDD_GATE_IDS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * Bundled methodology files. Keys are paths relative to the install directory
- * (`SDD_INSTALL_DIR`), with no root prefix. Values are the complete file text.
+ * Bundled methodology files. Keys are paths relative to the installed protocol folder
+ * (`.sigma/sdd/<version>/`), with no root prefix. Values are the complete file text.
  */
 export const SDD_PROTOCOL_FILES: Readonly<Record<string, string>> = Object.freeze({
   "core.md": CORE_MD,

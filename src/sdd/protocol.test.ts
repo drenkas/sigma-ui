@@ -5,11 +5,11 @@ import {
   SDD_DEFAULT_SETTINGS,
   SDD_DEPTHS,
   SDD_GATE_IDS,
-  SDD_INSTALL_DIR,
+  SDD_ENTRY_FILE,
   SDD_PROTOCOL_FILES,
-  SDD_PROTOCOL_VERSION,
   SDD_ROLES,
   SDD_STAGE_IDS,
+  SDD_STATE_VERSION,
   sddStatePath,
 } from "./protocol";
 
@@ -26,10 +26,30 @@ const text = (key: string): string => {
 const byteLength = (value: string): number => new TextEncoder().encode(value).length;
 
 describe("SDD protocol bundle", () => {
-  it("is versioned and installs under a versioned directory", () => {
-    expect(SDD_PROTOCOL_VERSION).toBe(1);
-    expect(SDD_INSTALL_DIR).toBe(".sigma/sdd/1");
+  it("is versioned and names its entry file and state path", () => {
+    expect(SDD_STATE_VERSION).toBe(1);
+    expect(keys).toContain(SDD_ENTRY_FILE);
     expect(sddStatePath("checkout")).toBe("docs/features/checkout/.sdd.json");
+  });
+
+  it("satisfies the installer's file name rules", () => {
+    const segment = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
+    expect(keys.length).toBeLessThanOrEqual(200);
+    const folded = new Set<string>();
+    for (const key of keys) {
+      expect(key.length).toBeLessThanOrEqual(200);
+      for (const part of key.split("/")) {
+        expect(`${key}:${segment.test(part) && !part.endsWith(".")}`).toBe(`${key}:true`);
+      }
+      expect(key.toLowerCase()).not.toBe("manifest.json");
+      expect(folded.has(key.toLowerCase())).toBe(false);
+      folded.add(key.toLowerCase());
+      expect(text(key).includes("\0")).toBe(false);
+      expect(text(key).startsWith("﻿")).toBe(false);
+    }
+    for (const key of keys) {
+      expect(`${key}:${folded.has(key.toLowerCase() + "/x")}`).toBe(`${key}:false`);
+    }
   });
 
   it("is frozen and only holds strings", () => {
@@ -430,7 +450,7 @@ describe("SDD settings, roles and state", () => {
       settings: Record<string, unknown>;
       commands: Record<string, unknown>;
     };
-    expect(state.version).toBe(1);
+    expect(state.version).toBe(SDD_STATE_VERSION);
     expect(Object.keys(state.stages)).toEqual([...SDD_STAGE_IDS]);
     expect(Object.keys(state.gates)).toEqual([...SDD_GATE_IDS]);
     expect(state.evidence).toEqual([]);
