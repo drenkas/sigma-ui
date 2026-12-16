@@ -196,15 +196,14 @@ test(
     const ui = studio(screen, browser, app.baseUrl ?? "", project);
     await t3.open(thread);
 
-    // A new preset made in SDD mode is an SDD preset: eight roles, none of them needs a model.
+    // A new preset switched to SDD mode shows eight roles, and none of them needs a model.
     await ui.open({ timeout: 120_000 });
     await ui.master.tap();
-    await ui.mode("SDD");
     await screen.getByRole("button", "New preset").tap();
-    await expect(ui.choice("Mode", "SDD", true)).toHaveCount(1);
     await screen.getByLabel("Rename preset").tap();
     await screen.getByLabel("Preset name").fill("SDD Studio");
     await screen.getByLabel("Finish renaming").tap();
+    await ui.mode("SDD");
     for (const { label } of ROLES) await ui.role(label).waitFor();
     await ui.expectFourByTwo();
     await ui.role("Analyst").tap();
@@ -297,10 +296,14 @@ test(
     const ui = studio(screen, browser, app.baseUrl ?? "", project);
     await t3.open(thread);
 
-    // Team first: it must not install the SDD protocol or mention SDD.
+    // A profile starts as Team with five roles, and must not install or mention SDD.
     await ui.open({ timeout: 120_000 });
     await ui.master.tap();
     await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
+    await ui.role("Workers").waitFor();
+    for (const label of ["Analyst", "Architect", "Planner"]) {
+      await expect(ui.role(label)).toHaveCount(0);
+    }
     await ui.close();
     await ui.send("Plan with the team");
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
@@ -310,6 +313,7 @@ test(
     // The same preset in SDD mode: the SDD brief, with its defaults, and no Team text.
     await ui.open();
     await ui.mode("SDD");
+    for (const { label } of ROLES) await ui.role(label).waitFor();
     await ui.close();
     await ui.send("Write the spec");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
@@ -333,10 +337,10 @@ test(
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
 
-    // On again: whichever mode the control remembers, SDD is chosen and its brief is sent whole.
+    // On again: the preset is still in SDD mode, and its brief is sent whole.
     await ui.open();
     await ui.master.tap();
-    if ((await ui.choice("Mode", "SDD", true).count()) === 0) await ui.mode("SDD");
+    await expect(ui.choice("Mode", "SDD", true)).toHaveCount(1);
     await app.screenshot("sdd-after-off");
     await ui.close();
     await ui.send("Plan the tasks");
