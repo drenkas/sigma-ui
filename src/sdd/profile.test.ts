@@ -242,7 +242,9 @@ describe("buildSddBrief", () => {
 
     it("asks separately for explicit approvals, waivers and consent at their gates", () => {
       const section = questionsSection(buildSddBrief(profileWith()));
-      expect(section).toContain("Keep explicit approvals, waivers and consent separate at their gates");
+      expect(section).toContain(
+        "Keep explicit approvals, waivers and consent separate at their gates",
+      );
     });
 
     it("waits for an explicit answer and never treats silence, defaults or cancellation as consent", () => {
