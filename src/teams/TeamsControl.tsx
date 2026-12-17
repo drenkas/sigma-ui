@@ -468,8 +468,9 @@ export function TeamsControl(props: {
             <p className="text-muted-foreground text-xs">
               {on && sdd ? (
                 <T>
-                  Follow-ups skip unchanged SDD instructions. Sigma resends them when they change or
-                  after compaction.
+                  Follow-ups skip unchanged SDD instructions. Queued messages may keep them, since
+                  they can be reordered. Sigma resends them when the setup changes or after a
+                  reported compaction.
                 </T>
               ) : on && profile && !profileIsActive(withMode(profile, "team")) ? (
                 <T>Enable a role with a model to start delegating.</T>

@@ -23,16 +23,12 @@ export function splitSigmaContext(text: string) {
 
 /**
  * Appends the Sigma setup to a normal send as one removable `<sigma_context>` block. `sdd` marks
- * `team` as an SDD brief, sent whole with the reminder after a setup change or compaction.
- * Sends that set up or end SDD use T3's `isSlashCommand` to distinguish paths and prompts with
- * attachments from commands. Other Team sends keep any leading `/word`.
- * Workspace SDD also receives the override for running the v1 guides across repositories.
- * Callers pass `sddDeliveredHistory`: only what the provider has read, in the order it read it,
- * so a queued, cancelled or reordered message never decides what a later send omits.
- * A message that queues behind other work can be moved ahead of it, so it cannot lean on what runs
- * first. Callers set `selfContained` for it, with `sddQueuedHistory`: it always carries the whole
- * setup it was sent under, and leaving Sigma carries the clear whenever any message in `history`
- * holds a setup. A chat that never held one gets no clear.
+ * `team` as an SDD brief, sent whole with the reminder after a setup change or compaction; workspace
+ * SDD adds the v1 cross-repo override. Only sends that set up or end SDD use T3's `isSlashCommand`
+ * to tell paths and attachments from commands. Callers pass `sddDeliveredHistory`, in read order.
+ * A message that queues can be moved ahead of the others, so its caller sets `selfContained` and
+ * passes `sddQueuedHistory`: it carries its whole setup, or the clear if any message there held
+ * one. A chat that never held a setup gets no clear.
  */
 export function withSigmaContext(
   text: string,

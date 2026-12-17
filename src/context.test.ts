@@ -85,11 +85,7 @@ describe("SDD sends", () => {
   });
 
   it("omits the unchanged block across ordinary sends, including repeated replies", () => {
-    const [first, ...later] = thread(["1", "1", "Continue", "1"], () => [
-      BRIEF,
-      "Capsule A",
-      true,
-    ]);
+    const [first, ...later] = thread(["1", "1", "Continue", "1"], () => [BRIEF, "Capsule A", true]);
     expect(first).toContain(BRIEF);
     expect(later).toEqual(["1", "Continue", "1"]);
   });
