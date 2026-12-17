@@ -17,6 +17,7 @@ type Setup = [
   sdd?: boolean,
   attachments?: number,
   workspaceProject?: boolean,
+  forceSddRefresh?: boolean,
 ];
 
 const OFF_ROLE: TeamRole = { enabled: false, members: [], instructions: "" };
@@ -83,19 +84,60 @@ describe("SDD sends", () => {
     expect(context?.endsWith(SDD_CONTEXT_REMINDER)).toBe(true);
   });
 
-  it("repeats the whole setup on every normal send, however many follow", () => {
-    const sent = thread(
-      Array.from({ length: 8 }, (_, i) => `Message ${i}`),
-      () => [BRIEF, "Capsule A", true],
+  it("omits the unchanged block across ordinary sends, including repeated replies", () => {
+    const [first, ...later] = thread(["1", "1", "Continue", "1"], () => [
+      BRIEF,
+      "Capsule A",
+      true,
+    ]);
+    expect(first).toContain(BRIEF);
+    expect(later).toEqual(["1", "Continue", "1"]);
+  });
+
+  it("refreshes once after an intervening user compact and ignores assistant compact text", () => {
+    const first = withSigmaContext("Start", [], BRIEF, "C", true);
+    const [before, compact, refreshed, after] = thread(
+      ["1", "  /Compact  ", "1", "1"],
+      () => [BRIEF, "C", true],
+      [
+        { role: "user", text: first },
+        { role: "assistant", text: "/compact" },
+      ],
     );
-    for (const [i, message] of sent.entries()) {
-      expect(blocks(message)).toBe(1);
-      const { text, context } = splitSigmaContext(message);
-      expect(text).toBe(`Message ${i}`);
-      expect(context).toContain(BRIEF);
-      expect(context).toContain("Capsule A");
-      expect(context?.endsWith(SDD_CONTEXT_REMINDER)).toBe(true);
-    }
+    expect(before).toBe("1");
+    expect(compact).toBe("  /Compact  ");
+    expect(blocks(refreshed ?? "")).toBe(1);
+    expect(splitSigmaContext(refreshed ?? "").context).toBe(splitSigmaContext(first).context);
+    expect(after).toBe("1");
+  });
+
+  it("refreshes when the host forces it, then resumes omitting the same block", () => {
+    const [first, omitted, refreshed, after] = thread(["1", "1", "1", "1"], (i) => [
+      BRIEF,
+      "C",
+      true,
+      0,
+      false,
+      i === 2,
+    ]);
+    expect(omitted).toBe("1");
+    expect(refreshed).toBe(first);
+    expect(after).toBe("1");
+  });
+
+  it("ignores assistant copies of the intended setup", () => {
+    const first = withSigmaContext("Start", [], BRIEF, "C", true);
+    expect(withSigmaContext("Go", [{ role: "assistant", text: first }], BRIEF, "C", true)).toBe(
+      withSigmaContext("Go", [], BRIEF, "C", true),
+    );
+  });
+
+  it("treats a compact-looking prompt with attachments as an ordinary send", () => {
+    const first = withSigmaContext("Start", [], BRIEF, "C", true);
+    const history = [{ role: "user", text: first }];
+    expect(withSigmaContext("/compact", history, BRIEF, "C", true, 1)).toBe("/compact");
+    const attached = { role: "user", text: "/compact", attachments: [{}] };
+    expect(withSigmaContext("1", [...history, attached], BRIEF, "C", true)).toBe("1");
   });
 
   it("is never reminder-only when the history is missing or holds no setup", () => {
@@ -123,8 +165,7 @@ describe("SDD sends", () => {
     expect(first).toContain("Capsule A");
     expect(second).toContain("Capsule B");
     expect(second).not.toContain("Capsule A");
-    expect(third).toContain("Capsule B");
-    expect(third).toContain(BRIEF);
+    expect(third).toBe("Three");
   });
 
   it("sends a changed brief in full", () => {
@@ -198,7 +239,7 @@ describe("SDD sends", () => {
 });
 
 describe("workspace SDD sends", () => {
-  it("repeats the authoritative workspace rules with the current brief on every normal send", () => {
+  it("includes the authoritative workspace rules when the task changes", () => {
     const sent = thread(["Start", PATH, "Resume"], (i) => [
       BRIEF,
       `Workspace task ${i}`,
@@ -219,6 +260,19 @@ describe("workspace SDD sends", () => {
       );
       expect(context).toContain("explicit consent for this feature, repository and branch");
     }
+  });
+
+  it("refreshes on workspace mode changes and omits the unchanged workspace block", () => {
+    const [plain, workspace, omitted, back] = thread(["1", "1", "1", "1"], (i) => [
+      BRIEF,
+      "Task",
+      true,
+      0,
+      i === 1 || i === 2,
+    ]);
+    expect(workspace).toContain(SDD_WORKSPACE_INSTRUCTIONS);
+    expect(omitted).toBe("1");
+    expect(back).toBe(plain);
   });
 
   it("drops workspace rules when switching to single-checkout SDD, Team or Off", () => {
@@ -278,7 +332,7 @@ describe("detach and switching with SDD", () => {
     const sdd1 = send("One", BRIEF, "C", true);
     const sdd2 = send("Two", BRIEF, "C", true);
     expect(sdd1).toContain(BRIEF);
-    expect(sdd2).toContain(BRIEF);
+    expect(sdd2).toBe("Two");
     const detached = send("Three", "", undefined, true);
     expect(splitSigmaContext(detached).context).toBe(CLEARED_SDD);
     expect(send("Four", "", undefined, true)).toBe("Four");
