@@ -4,6 +4,8 @@
  * Pure and import-free at run time, so the composer's patch stays thin.
  */
 
+import type { OrchestrationProjectShell } from "@t3tools/contracts";
+
 import type { SddComposerEdits } from "./send";
 
 /** `readCapsuleContext`'s result, or a task capsule's CAPSULE.md brief; its path (id) is in the brief. */
@@ -57,14 +59,9 @@ export interface CapsuleSendTarget {
   readonly groupId: string | null;
   readonly draftGroupId: string | null;
   readonly draftWorkspaceMode: string | null;
-  readonly workspaceProject?: {
-    readonly title: string;
-    readonly trackedFolders?: readonly {
-      readonly name: string;
-      readonly path: string;
-      readonly discovered?: boolean | undefined;
-    }[] | undefined;
-  } | undefined;
+  readonly workspaceProject?:
+    | Pick<OrchestrationProjectShell, "title" | "trackedFolders">
+    | undefined;
 }
 
 function sameWorkspaceProject(

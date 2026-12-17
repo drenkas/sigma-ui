@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { withSigmaContext } from "../context";
-import { type SddFileRpc, ensureSddProtocol } from "./install";
+import * as install from "./install";
 import { type SddProfile, buildSddBrief, DEFAULT_SDD_SETTINGS } from "./profile";
 import {
   type SddComposerEdits,
@@ -13,6 +13,8 @@ import {
   planSddSend,
   sddSetupUnchanged,
 } from "./send";
+
+type SddFileRpc = install.SddFileRpc;
 
 const OFF = { enabled: false, members: [], instructions: "" };
 const BRIEF = buildSddBrief({
@@ -304,7 +306,7 @@ function installerOver(rpc: SddFileRpc, calls: { environmentId: string; cwd: str
     files: BUNDLE,
     ensure: (request) => {
       calls.push({ environmentId: request.environmentId, cwd: request.cwd });
-      return ensureSddProtocol({ ...request, rpc });
+      return install.ensureSddProtocol({ ...request, rpc });
     },
   });
 }
@@ -423,7 +425,7 @@ describe("installSddProtocolWatched", () => {
         files: BUNDLE,
         ensure: async (request) => {
           events.push("ensure");
-          const result = await ensureSddProtocol({ ...request, rpc });
+          const result = await install.ensureSddProtocol({ ...request, rpc });
           events.push("ensured");
           return result;
         },
@@ -488,6 +490,32 @@ describe("installSddProtocolWatched", () => {
     });
   });
 
+  it("stops workspace writes when the destination moves during installer reads", async () => {
+    let writeError: string | null = null;
+    const writeFile = vi.fn(async () => {});
+    using mockRpc = vi.spyOn(install, "createEnvironmentSddFileRpc").mockReturnValue({
+      readFile: async () => {
+        await Promise.resolve();
+        writeError = "Workspace changed";
+        return { exists: false };
+      },
+      writeFile,
+    });
+    const outcome = await installSddProtocolWatched({
+      environmentId: ENV,
+      cwd: "/managed/capsules/task",
+      watch: watcher([]),
+      changed: () => false,
+      readWriteError: () => writeError,
+    });
+    expect(mockRpc).toHaveBeenCalledWith(ENV);
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      kind: "failed",
+      error: expect.stringContaining("Workspace changed"),
+    });
+  });
+
   it("asks for the setup again only once the install is back", async () => {
     let setup = { brief: BRIEF, sdd: true };
     const before = setup;
@@ -497,7 +525,7 @@ describe("installSddProtocolWatched", () => {
       ensure: async (request) => {
         // Auto-commit is flipped while the install is in flight.
         setup = { brief: BRIEF + "\nautoCommit is OFF", sdd: true };
-        return ensureSddProtocol({ ...request, rpc });
+        return install.ensureSddProtocol({ ...request, rpc });
       },
     });
     const outcome = await installSddProtocolWatched(
