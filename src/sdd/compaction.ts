@@ -17,12 +17,9 @@ interface Delivery {
 
 /**
  * The user messages the provider has read, in the order it read them. A message counts only once
- * its user turn item is completed: a queued message waits as a pending item, and one cancelled
- * before it ran keeps that item for good. A steer is read after it was sent, so its completion
- * time is the delivery time; its start time is when it was typed. Reordering the queue changes
- * delivery order but not the order messages were created in. A run that was rolled back no longer
- * reaches the provider. A message with no item cannot be shown to have been read. All of these are
- * left out, so the send that follows them carries the full SDD block instead of relying on them.
+ * its user turn item is completed: queued or cancelled messages, those of rolled-back runs and ones
+ * with no item are left out, so the next send carries the full SDD block. Delivery time is the
+ * item's completion time (a steer is read after it was sent), so reordering the queue changes it.
  */
 function deliveries(projection: Projection): Delivery[] {
   const rolledBack = new Set(
