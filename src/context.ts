@@ -19,27 +19,36 @@ export function splitSigmaContext(text: string) {
 
 /**
  * Appends the Sigma setup to a normal send as one removable `<sigma_context>` block. `sdd` marks
- * `team` as an SDD brief, always sent whole with the reminder. Sends that set up or end SDD ask
- * T3's `isSlashCommand`, so paths and `attachments` carry the block; other Team sends keep any `/word`.
+ * `team` as an SDD brief, sent whole with the reminder after a setup change or compaction.
+ * Sends that set up or end SDD use T3's `isSlashCommand` to distinguish paths and prompts with
+ * attachments from commands. Other Team sends keep any leading `/word`.
  * Workspace SDD also receives the override for running the v1 guides across repositories.
  */
 export function withSigmaContext(
   text: string,
-  history: readonly { role: string; text: string }[],
+  history: readonly { role: string; text: string; attachments?: readonly unknown[] }[],
   team: string,
   capsule: string | undefined,
   sdd = false,
   attachments = 0,
   workspaceProject = false,
+  forceSddRefresh = false,
 ) {
   const context = [team, capsule]
     .filter(Boolean)
     .join("\n\n")
     .replaceAll(/<(\/?sigma_context)>/gi, "&lt;$1&gt;");
-  const previous = history.findLast(
-    (message) => message.role === "user" && message.text.endsWith(end),
-  );
-  const previousContext = previous ? splitSigmaContext(previous.text).context : null;
+  let previousContext: string | null = null;
+  let compacted = false;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index];
+    if (message?.role !== "user") continue;
+    previousContext = splitSigmaContext(message.text).context;
+    if (previousContext !== null) break;
+    if (sdd && !message.attachments?.length && /^\s*\/compact(?:\s|$)/i.test(message.text)) {
+      compacted = true;
+    }
+  }
   const previousSdd =
     previousContext !== null &&
     (previousContext.startsWith(sddSetup) || previousContext.endsWith(SDD_CONTEXT_REMINDER));
@@ -49,10 +58,13 @@ export function withSigmaContext(
       ? isSlashCommand({ text, attachments: Array.from({ length: attachments }) })
       : /^\s*\/\S/.test(text);
   if (command || splitSigmaContext(text).context !== null) return text;
-  if (!context && !previous) return text;
+  if (!context && previousContext === null) return text;
   if (context && sdd) {
     const workspace = workspaceProject ? "\n\n" + SDD_WORKSPACE_INSTRUCTIONS : "";
-    return text + start + sddSetup + context + workspace + "\n\n" + SDD_CONTEXT_REMINDER + end;
+    const setup = sddSetup + context + workspace + "\n\n" + SDD_CONTEXT_REMINDER;
+    return !forceSddRefresh && !compacted && previousContext === setup
+      ? text
+      : text + start + setup + end;
   }
   // Ending SDD is spelled out, since the lead still holds the brief and its reminder.
   const replacement = (endsSdd: boolean) =>
