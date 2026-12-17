@@ -202,7 +202,8 @@ describe("buildSddBrief", () => {
       const section = questionsSection(buildSddBrief(profileWith()));
       expect(section).toMatch(/override/i);
       expect(section).toContain("ask in chat");
-      expect(section).toContain("question batching at every stage and depth");
+      expect(section).toContain("v1");
+      expect(section).toContain("one-at-a-time and fixed batch rules at every stage and depth");
       for (const topic of [
         "feature choice",
         "interview",
@@ -221,13 +222,27 @@ describe("buildSddBrief", () => {
       expect(section).toContain(
         "Call the native tool: Codex request_user_input_async or request_user_input, Claude AskUserQuestion, or the equivalent",
       );
-      expect(section).toContain("Do not repeat the question in chat or call again while pending");
+      expect(section).toContain("No chat duplicate or repeat call while pending");
     });
 
-    it("asks one question at a time with choices and free text where fitting", () => {
+    it.each(["quick", "standard", "full"] as const)(
+      "batches ready independent questions at %s depth within the active tool limit",
+      (depth) => {
+        const section = questionsSection(
+          buildSddBrief(profileWith({}, { sdd: { ...DEFAULT_SDD_SETTINGS, depth } })),
+        );
+        expect(section).toContain("Ask all ready independent questions in one call");
+        expect(section).toContain("split only at the active tool's limit");
+        expect(section).toContain("Defer dependent questions until prerequisite answers");
+        expect(section).toContain("Count individual questions toward interview depth caps");
+        expect(section).toContain("never fill a quota");
+        expect(section).toContain("use clear choices or free text as supported");
+      },
+    );
+
+    it("asks separately for explicit approvals, waivers and consent at their gates", () => {
       const section = questionsSection(buildSddBrief(profileWith()));
-      expect(section).toContain("One question at a time");
-      expect(section).toContain("clear choices or free text as appropriate and supported");
+      expect(section).toContain("Keep explicit approvals, waivers and consent separate at their gates");
     });
 
     it("waits for an explicit answer and never treats silence, defaults or cancellation as consent", () => {
