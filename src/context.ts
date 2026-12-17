@@ -10,6 +10,10 @@ const sddSetup =
   "This replaces the previous Sigma setup. Only the SDD setup and task below apply.\n";
 const sddEnded = "The previous SDD setup, its reminder and its task no longer apply.";
 
+function isSddContext(context: string) {
+  return context.startsWith(sddSetup) || context.endsWith(SDD_CONTEXT_REMINDER);
+}
+
 export function splitSigmaContext(text: string) {
   const index = text.endsWith(end) ? text.lastIndexOf(start) : -1;
   return index < 0
@@ -23,8 +27,12 @@ export function splitSigmaContext(text: string) {
  * Sends that set up or end SDD use T3's `isSlashCommand` to distinguish paths and prompts with
  * attachments from commands. Other Team sends keep any leading `/word`.
  * Workspace SDD also receives the override for running the v1 guides across repositories.
- * SDD callers pass `sddDeliveredHistory`: only what the provider has read, in the order it read
- * it, so a queued, cancelled or reordered message never decides what a later send omits.
+ * Callers pass `sddDeliveredHistory`: only what the provider has read, in the order it read it,
+ * so a queued, cancelled or reordered message never decides what a later send omits.
+ * A message that queues behind other work can be moved ahead of it, so it cannot lean on what runs
+ * first. Callers set `selfContained` for it, with `sddQueuedHistory`: it always carries the whole
+ * setup it was sent under, and leaving Sigma carries the clear whenever any message in `history`
+ * holds a setup. A chat that never held one gets no clear.
  */
 export function withSigmaContext(
   text: string,
@@ -35,25 +43,36 @@ export function withSigmaContext(
   attachments = 0,
   workspaceProject = false,
   forceSddRefresh = false,
+  selfContained = false,
 ) {
   const context = [team, capsule]
     .filter(Boolean)
     .join("\n\n")
     .replaceAll(/<(\/?sigma_context)>/gi, "&lt;$1&gt;");
+  // The newest setup in `history`; a self-contained send also looks for any SDD one before it.
   let previousContext: string | null = null;
   let compacted = false;
+  let anySdd = false;
   for (let index = history.length - 1; index >= 0; index--) {
     const message = history[index];
     if (message?.role !== "user") continue;
-    previousContext = splitSigmaContext(message.text).context;
-    if (previousContext !== null) break;
-    if (sdd && !message.attachments?.length && /^\s*\/compact(?:\s|$)/i.test(message.text)) {
+    const found = splitSigmaContext(message.text).context;
+    if (found !== null) {
+      previousContext ??= found;
+      anySdd ||= isSddContext(found);
+      if (!selfContained) break;
+      continue;
+    }
+    if (
+      previousContext === null &&
+      sdd &&
+      !message.attachments?.length &&
+      /^\s*\/compact(?:\s|$)/i.test(message.text)
+    ) {
       compacted = true;
     }
   }
-  const previousSdd =
-    previousContext !== null &&
-    (previousContext.startsWith(sddSetup) || previousContext.endsWith(SDD_CONTEXT_REMINDER));
+  const previousSdd = previousContext !== null && isSddContext(previousContext);
   // Provider commands must reach the server with their exact arguments.
   const command =
     (context && sdd) || previousSdd
@@ -64,7 +83,7 @@ export function withSigmaContext(
   if (context && sdd) {
     const workspace = workspaceProject ? "\n\n" + SDD_WORKSPACE_INSTRUCTIONS : "";
     const setup = sddSetup + context + workspace + "\n\n" + SDD_CONTEXT_REMINDER;
-    return !forceSddRefresh && !compacted && previousContext === setup
+    return !selfContained && !forceSddRefresh && !compacted && previousContext === setup
       ? text
       : text + start + setup + end;
   }
@@ -78,7 +97,9 @@ export function withSigmaContext(
       : endsSdd
         ? cleared + " " + sddEnded
         : cleared;
-  return previousContext === replacement(false) || previousContext === replacement(true)
+  // Reordered, a self-contained send can run while an SDD setup is still in force, so it names it.
+  return !selfContained &&
+    (previousContext === replacement(false) || previousContext === replacement(true))
     ? text
-    : text + start + replacement(previousSdd) + end;
+    : text + start + replacement(selfContained ? anySdd : previousSdd) + end;
 }

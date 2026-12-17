@@ -46,12 +46,38 @@ function deliveries(projection: Projection): Delivery[] {
 }
 
 /**
- * The user messages SDD may treat as already shown to the provider, in delivery order. Pass this
- * to `withSigmaContext` in place of the projected messages so a queued, cancelled or reordered
- * message never decides what a later send leaves out.
+ * The user messages a Sigma setup may treat as already shown to the provider, in delivery order.
+ * SDD, Team and Off all pass this to `withSigmaContext` in place of the projected messages so a
+ * queued, cancelled or reordered message never decides what a later send leaves out or detaches.
+ * Without it, a clear queued and then cancelled would count as sent, and the chat would keep the
+ * setup it was meant to end.
  */
 export function sddDeliveredHistory(projection: Projection): readonly Message[] {
   return deliveries(projection).map((delivery) => delivery.message);
+}
+
+/**
+ * The delivered messages followed by those still waiting their turn, in queue order. A message
+ * that queues now can be moved ahead of the others, so it never relies on this: it carries its
+ * whole setup, and only asks whether any message here holds one that it has to detach. A queued
+ * run whose message was cancelled, or that was rolled back, has left the queue and is not here.
+ */
+export function sddQueuedHistory(projection: Projection): readonly Message[] {
+  const delivered = sddDeliveredHistory(projection);
+  const seen = new Set(delivered.map((message) => message.id));
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  const waiting = projection.runs
+    .filter((run) => run.status === "queued" || run.status === "preparing")
+    .toSorted(
+      (left, right) =>
+        (left.queuePosition ?? Number.MAX_SAFE_INTEGER) -
+          (right.queuePosition ?? Number.MAX_SAFE_INTEGER) || left.ordinal - right.ordinal,
+    )
+    .flatMap((run) => {
+      const message = messages.get(run.userMessageId);
+      return message?.role === "user" && !seen.has(message.id) ? [message] : [];
+    });
+  return [...delivered, ...waiting];
 }
 
 /** Whether the projected provider context was compacted since the newest full SDD block. */

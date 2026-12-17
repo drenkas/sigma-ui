@@ -1,8 +1,8 @@
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { withSigmaContext } from "../context";
-import { sddCompactedSinceBrief, sddDeliveredHistory } from "./compaction";
+import { splitSigmaContext, withSigmaContext } from "../context";
+import { sddCompactedSinceBrief, sddDeliveredHistory, sddQueuedHistory } from "./compaction";
 
 type Projection = Parameters<typeof sddCompactedSinceBrief>[0];
 type Intent = "turn_start" | "queued_turn" | "steer" | "promoted_queued_to_steer";
@@ -31,10 +31,19 @@ interface Compaction {
   readonly ordinal?: number;
 }
 
+interface Run {
+  readonly id: string;
+  readonly status: string;
+  /** For a run still waiting its turn: the message it will deliver and where it stands. */
+  readonly userMessageId?: string;
+  readonly queuePosition?: number | null;
+  readonly ordinal?: number;
+}
+
 function projection(
   sent: readonly Sent[],
   compactions: readonly Compaction[] = [],
-  runs: readonly { id: string; status: string }[] = [],
+  runs: readonly Run[] = [],
 ): Projection {
   return {
     runs,
@@ -161,6 +170,213 @@ describe("SDD delivered history", () => {
     const empty = projection([]);
     expect(sddDeliveredHistory(empty)).toEqual([]);
     expect(next("Go", empty, "Brief A")).toBe(full("Go", "Brief A"));
+  });
+});
+
+const CLEARED = "Stop using the previous Sigma team and capsule for this thread.";
+const SDD_ENDED = "The previous SDD setup, its reminder and its task no longer apply.";
+
+describe("queued history", () => {
+  const waiting = (id: string, text = id): Sent => ({
+    id,
+    text,
+    intent: "queued_turn",
+    status: "pending",
+  });
+  const run = (id: string, queuePosition: number | null, status = "queued"): Run => ({
+    id: `run-${id}`,
+    status,
+    userMessageId: id,
+    queuePosition,
+    ordinal: 10,
+  });
+
+  it("lists what was read, then what waits its turn in queue order", () => {
+    const history = projection(
+      [
+        { id: "read", text: "read", completedAt: 10 },
+        waiting("later"),
+        waiting("sooner"),
+        waiting("preparing"),
+      ],
+      [],
+      [run("later", 2), run("sooner", 1), run("preparing", null, "preparing")],
+    );
+    expect(ids(sddQueuedHistory(history))).toEqual(["read", "sooner", "later", "preparing"]);
+    expect(ids(sddDeliveredHistory(history))).toEqual(["read"]);
+  });
+
+  it("leaves out what was cancelled, rolled back or never queued, and names no message twice", () => {
+    const history = projection(
+      [
+        { id: "read", text: "read", completedAt: 10 },
+        waiting("cancelled"),
+        waiting("failed"),
+        waiting("kept"),
+      ],
+      [],
+      [
+        run("cancelled", 1, "cancelled"),
+        run("failed", 2, "failed"),
+        run("kept", 3),
+        // Its message is not in the projection.
+        run("missing", 4),
+        // Already read, so it is not queued a second time.
+        run("read", 5),
+      ],
+    );
+    expect(ids(sddQueuedHistory(history))).toEqual(["read", "kept"]);
+  });
+
+  it("is the delivered history when nothing queues", () => {
+    const history = projection([{ id: "read", text: "read", completedAt: 10 }]);
+    expect(sddQueuedHistory(history)).toEqual(sddDeliveredHistory(history));
+  });
+});
+
+describe("Sigma sends after a queued message", () => {
+  const A = "Brief A";
+  const B = "Brief B";
+  const delivered = (text = full("Start", A)): Sent => ({ id: "a", text, completedAt: 10 });
+  const queuedRun = (id: string, position: number): Run => ({
+    id: `run-${id}`,
+    status: "queued",
+    userMessageId: id,
+    queuePosition: position,
+    ordinal: position + 1,
+  });
+  const pending = (id: string, text: string): Sent => ({
+    id,
+    text,
+    intent: "queued_turn",
+    status: "pending",
+  });
+  /** What the composer sends for a message that queues: it can be moved ahead of any other. */
+  const enqueue = (text: string, history: Projection, brief: string) =>
+    withSigmaContext(
+      text,
+      sddQueuedHistory(history),
+      brief,
+      undefined,
+      true,
+      0,
+      false,
+      sddCompactedSinceBrief(history),
+      true,
+    );
+  const contextOf = (text: string) => splitSigmaContext(text).context;
+
+  it("lets a queued SDD message be moved ahead of one queued before it", () => {
+    const history = projection([delivered()]);
+    // A repeats the delivered setup; B is queued after the setup changed.
+    const queuedA = enqueue("A", history, A);
+    const queuedB = enqueue("B", history, B);
+    // Bare, A would run as B once B is moved in front of it.
+    expect(queuedA).toBe(full("A", A));
+    expect(queuedB).toBe(full("B", B));
+    // And an ordinary reply, once both have run, still leaves out what the provider just read.
+    const ran = projection([
+      delivered(),
+      { id: "b", text: queuedB, completedAt: 20 },
+      { id: "qa", text: queuedA, completedAt: 30 },
+    ]);
+    expect(next("C", ran, A)).toBe("C");
+    expect(next("C", ran, B)).toBe(full("C", B));
+  });
+
+  it("carries a queued message's setup however many are queued ahead of it", () => {
+    const history = projection(
+      [delivered(), pending("one", full("One", B)), pending("two", full("Two", A))],
+      [],
+      [queuedRun("one", 1), queuedRun("two", 2)],
+    );
+    expect(enqueue("Three", history, A)).toBe(full("Three", A));
+    expect(enqueue("Three", history, B)).toBe(full("Three", B));
+  });
+
+  it("leaves a steer to the setup the provider has read", () => {
+    const history = projection(
+      [delivered(), pending("one", full("One", B))],
+      [],
+      [queuedRun("one", 1)],
+    );
+    expect(next("Steer", history, A)).toBe("Steer");
+  });
+
+  it("carries the clear when leaving SDD, and only after something held a setup", () => {
+    const sent = (text: string, history: Projection) =>
+      withSigmaContext(
+        text,
+        sddQueuedHistory(history),
+        "",
+        undefined,
+        false,
+        0,
+        false,
+        false,
+        true,
+      );
+    const afterSdd = projection([delivered()]);
+    expect(contextOf(sent("Off", afterSdd))).toBe(`${CLEARED} ${SDD_ENDED}`);
+    // A clear already queued ahead is not relied on: it may be moved behind this message.
+    const withClear = projection(
+      [delivered(), pending("clear", sent("Off", afterSdd))],
+      [],
+      [queuedRun("clear", 1)],
+    );
+    expect(contextOf(sent("Off again", withClear))).toBe(`${CLEARED} ${SDD_ENDED}`);
+    // An ordinary chat gets nothing.
+    expect(sent("Hi", projection([{ id: "x", text: "hi", completedAt: 10 }]))).toBe("Hi");
+    expect(sent("Hi", projection([]))).toBe("Hi");
+  });
+
+  it("does not count a clear that was queued and cancelled as sent", () => {
+    const afterSdd = projection([delivered()]);
+    // SDD was delivered, then the chat switched to Off and queued a message that carried the clear.
+    const clear = withSigmaContext(
+      "Queued",
+      sddQueuedHistory(afterSdd),
+      "",
+      undefined,
+      false,
+      0,
+      false,
+      false,
+      true,
+    );
+    expect(contextOf(clear)).toBe(`${CLEARED} ${SDD_ENDED}`);
+    const cancelled = projection(
+      [delivered(), pending("clear", clear)],
+      [],
+      [{ ...queuedRun("clear", 1), status: "cancelled" }],
+    );
+    // The raw thread shows the clear, so a send that reads it leaves the clear out and the lead
+    // keeps working under SDD.
+    const raw = cancelled.messages;
+    expect(withSigmaContext("Next", raw, "", undefined)).toBe("Next");
+    // What the provider read does not include it, so the next Off send detaches SDD again.
+    expect(ids(sddDeliveredHistory(cancelled))).toEqual(["a"]);
+    expect(contextOf(withSigmaContext("Next", sddDeliveredHistory(cancelled), "", undefined))).toBe(
+      `${CLEARED} ${SDD_ENDED}`,
+    );
+  });
+
+  it("does not count a cancelled Team setup as sent, and keeps repeating a read one out", () => {
+    const team = (text: string, history: Projection, brief: string) =>
+      withSigmaContext(text, sddDeliveredHistory(history), "Review team", brief);
+    const read = team("Start", projection([]), "Brief A");
+    const history = projection([{ id: "t", text: read, completedAt: 10 }]);
+    expect(team("Next", history, "Brief A")).toBe("Next");
+    const queuedB = team("Queued", history, "Brief B");
+    expect(contextOf(queuedB)).toContain("Brief B");
+    const cancelled = projection(
+      [{ id: "t", text: read, completedAt: 10 }, pending("b", queuedB)],
+      [],
+      [{ ...queuedRun("b", 1), status: "cancelled" }],
+    );
+    // Cancelled before it ran, B was never read: the send that goes back to B carries it.
+    expect(team("Next", cancelled, "Brief B")).toBe(team("Next", projection([]), "Brief B"));
+    expect(team("Next", cancelled, "Brief A")).toBe("Next");
   });
 });
 

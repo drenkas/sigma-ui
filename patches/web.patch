@@ -120,7 +120,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..505fc45fa3f940b949840ad928d5d265
    using _environment = installFakeEnvironment([thread], {
 
 diff --git a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
-index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..dd608f5b0da6a00ce19b570a266558a39f193742 100644
+index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..00c12c4c8bbce6128b8d52dfbeaefc789b12e847 100644
 --- a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
 @@ -1,13 +1,17 @@
@@ -167,7 +167,7 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..dd608f5b0da6a00ce19b570a266558a3
  
  const CLAUDE = ProviderInstanceId.make("claudeAgent");
  const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
-@@ -123,3 +135,257 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
+@@ -123,3 +135,361 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
    await vi.waitFor(() => expect(messages()).toContainEqual(sent));
    expect(messages()).toEqual([sent]);
  });
@@ -425,6 +425,110 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..dd608f5b0da6a00ce19b570a266558a3
 +    await vi.waitFor(() => expect(sent()).toEqual([cancelled ? full("1") : "1"]));
 +  },
 +);
++
++it.each([
++  "Off after a cancelled clear",
++  "Team after a cancelled setup",
++  "Team already read",
++  "Team queued behind /compact",
++] as const)("dedups Team and Off by what the provider read: %s", async (kind) => {
++  const off = kind === "Off after a cancelled clear";
++  const queuedBehindCompact = kind === "Team queued behind /compact";
++  const cancelled = off || kind === "Team after a cancelled setup";
++  // The setup the provider read: SDD before the switch to Off, or Team before it changed.
++  const readText = off
++    ? withSigmaContext("Setup", [], "The current SDD setup", undefined, true)
++    : withSigmaContext("Setup", [], "Review team A", undefined);
++  const setup = off
++    ? { brief: "", sdd: false }
++    : {
++        brief: kind === "Team after a cancelled setup" ? "Review team B" : "Review team A",
++        sdd: false,
++      };
++  const original = queuedBehindCompact
++    ? coldClaudeThread("team-read")
++    : threadWithHistory("team-read", 3);
++  const [first, queued] = original.items.filter((item) => item.type === "user_message");
++  const at = (second: number) => DateTime.makeUnsafe(`2026-03-17T19:12:${second}.000Z`);
++  const asMessage = (item: NonNullable<typeof first>) => ({
++    ...item,
++    id: item.messageId,
++    role: "user" as const,
++    streaming: false,
++    createdAt: at(20),
++    updatedAt: at(20),
++  });
++  const delivered = { ...first!, text: readText, startedAt: at(26), completedAt: at(26) };
++  // The message that carried the new setup, or the clear, was queued and cancelled before it ran.
++  const retained = {
++    ...queued!,
++    text: off
++      ? withSigmaContext("Queued", [{ role: "user", text: readText }], "", undefined)
++      : withSigmaContext("Queued", [], "Review team B", undefined),
++    inputIntent: "queued_turn" as const,
++    status: "pending" as const,
++    startedAt: null,
++    completedAt: null,
++  };
++  const thread = {
++    ...original,
++    runs: original.runs.map((run) =>
++      cancelled && run.id === queued!.runId ? { ...run, status: "cancelled" as const } : run,
++    ),
++    items: [
++      delivered,
++      ...original.items
++        .slice(1)
++        .map((item) => (cancelled && item.id === queued!.id ? retained : item)),
++    ],
++    messages: [asMessage(delivered), ...(cancelled ? [asMessage(retained)] : [])],
++  };
++  using _environment = installFakeEnvironment([thread], {
++    acceptCommands: true,
++    providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
++  });
++  using _setup = vi.spyOn(teams, "readTeamSetup").mockReturnValue(setup);
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
++  await userEvent.type(page.getByTestId("composer-editor"), "1");
++  if (queuedBehindCompact) {
++    await page.getByRole("button", { name: "Compact and send" }).click();
++  } else {
++    await userEvent.keyboard("{Enter}");
++  }
++
++  const sent = () =>
++    dispatchedCommands().flatMap((command) =>
++      command.type === "message.dispatch" ? [command.text] : [],
++    );
++  const read = [{ role: "user", text: readText }];
++  // A clear or a setup that was cancelled never reached the provider, so it goes again. A setup
++  // the provider read stays out of an ordinary reply, but a message that queues behind work and
++  // may be moved ahead of it carries its own.
++  const expected = {
++    "Off after a cancelled clear": [withSigmaContext("1", read, "", undefined)],
++    "Team after a cancelled setup": [withSigmaContext("1", read, "Review team B", undefined)],
++    "Team already read": ["1"],
++    "Team queued behind /compact": [
++      "/compact",
++      withSigmaContext("1", [], "Review team A", undefined),
++    ],
++  }[kind];
++  await vi.waitFor(() => expect(sent()).toEqual(expected));
++  if (off)
++    expect(sent()[0]).toContain(
++      "The previous SDD setup, its reminder and its task no longer apply.",
++    );
++  if (kind === "Team after a cancelled setup") expect(sent()[0]).toContain("Review team B");
++});
 
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..178c8c6893c38e86230c08faa12c5bf93ad3d672 100644
@@ -934,7 +1038,7 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a55371acb6bf 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109fd8c753c 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -1,4 +1,6 @@
@@ -961,7 +1065,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
    holdComposerSend,
    watchComposerSendEdits,
  } from "./preparingComposerImages";
-@@ -168,6 +171,27 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
+@@ -168,6 +171,31 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
  import type { SessionPhase } from "../../types";
  import type { DraftSessionState } from "../../composerDraftStore";
  import { draftSendGroup } from "../../lib/draftThreadGroup";
@@ -984,12 +1088,16 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
 +  capsuleTeamId,
 +  waitForCapsuleWatched,
 +} from "../sigma/sdd/capsuleGuard";
-+import { withSigmaContext } from "../sigma/context";
-+import { sddCompactedSinceBrief, sddDeliveredHistory } from "../sigma/sdd/compaction";
++import { splitSigmaContext, withSigmaContext } from "../sigma/context";
++import {
++  sddCompactedSinceBrief,
++  sddDeliveredHistory,
++  sddQueuedHistory,
++} from "../sigma/sdd/compaction";
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
  import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
-@@ -225,6 +249,8 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
+@@ -225,6 +253,8 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
  type TimelineFollow = ReturnType<typeof useTimelineFollow>;
  
  interface ComposerSendInput {
@@ -998,7 +1106,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1039,190 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1043,190 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
@@ -1189,30 +1297,52 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1245,98 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1249,122 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
 +    const sigmaText = messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT;
 +    const reuseSigmaHistory = freshArm === undefined && multipleModelSelections === null;
++    // An ordinary chat that never held a setup has nothing to leave out or to detach, so it does
++    // not read its history.
++    const sigmaInUse =
++      carriesSigma &&
++      (setup.sdd ||
++        Boolean(setup.brief || capsule?.brief) ||
++        input.previousMessages.some(
++          (message) => message.role === "user" && splitSigmaContext(message.text).context !== null,
++        ));
 +    const readSigmaProjection = () =>
-+      reuseSigmaHistory && isServerThread
++      reuseSigmaHistory && isServerThread && sigmaInUse
 +        ? appAtomRegistry.get(
 +            environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, threadIdForSend)),
 +          )?.projection
 +        : undefined;
-+    const sigmaProjection = setup.sdd ? readSigmaProjection() : undefined;
-+    // SDD leaves its block out only after a message the provider has read, in the order it read
-+    // them: a queued, cancelled or reordered message must never decide what a later send omits.
-+    // Without the projection that cannot be told, so SDD sends in full.
-+    const readSddHistory = (projection: ReturnType<typeof readSigmaProjection>) =>
-+      projection === undefined ? undefined : sddDeliveredHistory(projection);
-+    const sigmaHistory = reuseSigmaHistory
-+      ? (readSddHistory(sigmaProjection) ?? (setup.sdd ? [] : input.previousMessages))
-+      : [];
++    const sigmaProjection = readSigmaProjection();
++    // SDD, Team and Off leave a setup out or detach it only after a message the provider has read,
++    // in the order it read them: a queued, cancelled or reordered message must never decide what a
++    // later send omits. A message that queues itself can be moved ahead of the others, so it
++    // carries its whole setup and looks at the queue only to see whether anything has to be
++    // detached. Without the projection none of this can be told: SDD sends in full, and Team and
++    // Off look at the thread's own messages but leave nothing out.
++    let sigmaQueues = false;
++    const readSigmaHistory = (projection: ReturnType<typeof readSigmaProjection>) => {
++      if (!reuseSigmaHistory) return { messages: [], selfContained: false };
++      if (projection === undefined) {
++        return {
++          messages: setup.sdd ? [] : input.previousMessages,
++          selfContained: sigmaQueues || (sigmaInUse && !setup.sdd),
++        };
++      }
++      return {
++        messages: sigmaQueues ? sddQueuedHistory(projection) : sddDeliveredHistory(projection),
++        selfContained: sigmaQueues,
++      };
++    };
++    let sigmaHistory = readSigmaHistory(sigmaProjection);
 +    const readSddCompacted = (projection: ReturnType<typeof readSigmaProjection>) =>
-+      projection !== undefined && sddCompactedSinceBrief(projection);
-+    let forceSddRefresh = readSddCompacted(sigmaProjection);
++      setup.sdd && projection !== undefined && sddCompactedSinceBrief(projection);
++    const forceSddRefresh = readSddCompacted(sigmaProjection);
 +    const renderSigmaPrompt = (
 +      team: typeof setup,
 +      capsuleBrief: string | undefined,
@@ -1221,13 +1351,14 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
 +    ) =>
 +      withSigmaContext(
 +        sigmaText,
-+        history,
++        history.messages,
 +        team.brief,
 +        capsuleBrief,
 +        team.sdd,
 +        composerAttachmentsSnapshot.length,
 +        workspace,
 +        forceRefresh,
++        history.selfContained,
 +      );
 +    let promptWithContext = carriesSigma ? renderSigmaPrompt(setup, capsule?.brief) : sigmaText;
 +    const readSigmaSendError = () => {
@@ -1245,8 +1376,9 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
 +      // Check Team and Off even for chats without a capsule. A setup change that leaves
 +      // the outgoing text identical (for example a bare provider command) is harmless.
 +      const latestSetup = readSetup(latestCapsule);
-+      const liveProjection = setup.sdd ? readSigmaProjection() : undefined;
-+      const liveHistory = readSddHistory(liveProjection) ?? sigmaHistory;
++      const liveProjection = readSigmaProjection();
++      const liveHistory =
++        liveProjection === undefined ? sigmaHistory : readSigmaHistory(liveProjection);
 +      const liveForceRefresh = forceSddRefresh || readSddCompacted(liveProjection);
 +      return capsuleUnchanged &&
 +        (sddSetupUnchanged(setup, latestSetup) ||
@@ -1288,7 +1420,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1055,6 +1357,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1385,7 @@ export function useComposerSend(input: ComposerSendInput) {
        }).finally(() => {
          sendInFlightRef.current = false;
        });
@@ -1296,19 +1428,21 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
          projectIsGitRepo = false;
        }
-@@ -1094,6 +1397,11 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1094,6 +1425,13 @@ export function useComposerSend(input: ComposerSendInput) {
        dispatchMode,
        freshContext: freshArm !== undefined,
      });
-+    if (compactBeforeSend && setup.sdd) {
-+      // This action queues the message behind its own /compact, before the result can be projected.
-+      forceSddRefresh = true;
-+      promptWithContext = renderSigmaPrompt(setup, capsule?.brief);
++    if (shouldQueueBehindActiveRun) {
++      // A message that queues, including one behind its own /compact before the result can be
++      // projected, can be moved ahead of the others: it cannot rely on what runs first.
++      sigmaQueues = true;
++      sigmaHistory = readSigmaHistory(readSigmaProjection());
++      promptWithContext = carriesSigma ? renderSigmaPrompt(setup, capsule?.brief) : sigmaText;
 +    }
      if (missingWorktreeBaseBranch) {
        setThreadError(
          threadIdForSend,
-@@ -1129,6 +1437,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1129,6 +1467,7 @@ export function useComposerSend(input: ComposerSendInput) {
          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
        });
        if (layoutApproval.status === "cancelled") return;
@@ -1316,7 +1450,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
        if (layoutApproval.status === "blocked") {
          setThreadError(threadIdForSend, layoutApproval.message);
          return;
-@@ -1172,7 +1481,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1172,7 +1511,7 @@ export function useComposerSend(input: ComposerSendInput) {
        model: ctxSelectedModel,
        models: ctxSelectedProviderModels,
        effort: ctxSelectedPromptEffort,
@@ -1325,7 +1459,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1497,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1527,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -1334,7 +1468,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1511,68 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1541,68 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -1403,7 +1537,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
-@@ -1247,11 +1618,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1247,11 +1648,13 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
@@ -1419,7 +1553,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
        );
        setDockedDraftHeroThreadKey((currentThreadKey) =>
          currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1284,11 +1657,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1284,11 +1687,13 @@ export function useComposerSend(input: ComposerSendInput) {
          images: composerAttachmentsSnapshot,
          draftTarget: composerDraftTarget,
        });
@@ -1435,7 +1569,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
          );
          setDockedDraftHeroThreadKey((currentThreadKey) =>
            currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1441,6 +1816,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1441,6 +1846,13 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
@@ -1449,7 +1583,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      if (sendQueuesBehindSetup) {
        setSetupQueueSendThreadKey(activeThreadKey);
      } else if (isCurrentRouteThread()) {
-@@ -1474,8 +1856,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1474,8 +1886,14 @@ export function useComposerSend(input: ComposerSendInput) {
          targets: multipleTargets,
          sendSnapshot,
          createdAt: messageCreatedAt,
@@ -1465,7 +1599,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
          readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
          buildOutgoingMessageContext,
          isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
-@@ -1548,6 +1936,16 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1548,6 +1966,16 @@ export function useComposerSend(input: ComposerSendInput) {
      );
  
      let failure: AtomCommandResult<unknown, unknown> | null = null;
@@ -1482,7 +1616,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
  
      if (failure === null && isServerThread) {
        const settingsResult = await persistThreadSettingsForNextTurn({
-@@ -1582,11 +1980,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1582,11 +2010,13 @@ export function useComposerSend(input: ComposerSendInput) {
          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
            handleNewThreadInActiveProject)
          : null;
@@ -1496,7 +1630,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
            message: {
              messageId: newMessageId(),
              role: "user",
-@@ -1604,6 +2004,15 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1604,6 +2034,15 @@ export function useComposerSend(input: ComposerSendInput) {
        }
      }
  
@@ -1512,7 +1646,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
      let backgroundDraftOpened = false;
      let turnStartSucceeded = false;
      if (failure === null && turnAttachmentsResult._tag === "Success") {
-@@ -1660,6 +2069,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1660,6 +2099,7 @@ export function useComposerSend(input: ComposerSendInput) {
          environmentId,
          input: {
            threadId: threadIdForSend,
@@ -1520,7 +1654,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..3846e6e0c9a688b5bd1e7e19f275a553
            message: {
              messageId: messageIdForSend,
              role: "user",
-@@ -1766,7 +2176,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1766,7 +2206,14 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      if (failure !== null) {

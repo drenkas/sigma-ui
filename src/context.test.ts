@@ -456,6 +456,122 @@ describe("leaving SDD with a message that looks like a command", () => {
   });
 });
 
+describe("self-contained sends for messages that queue", () => {
+  /** Sends `text` the way a queued message is composed: it may be moved ahead of anything. */
+  const queued = (text: string, history: Message[], ...setup: Setup) =>
+    withSigmaContext(
+      text,
+      history,
+      setup[0],
+      setup[1],
+      setup[2],
+      setup[3],
+      setup[4],
+      setup[5],
+      true,
+    );
+  const sddSent = withSigmaContext("Start", [], BRIEF, "C", true);
+  const teamSent = withSigmaContext("Start", [], "Review team", "Brief");
+  const afterSdd: Message[] = [{ role: "user", text: sddSent }];
+  const afterTeam: Message[] = [{ role: "user", text: teamSent }];
+
+  it("carries the whole SDD setup although the provider already read it", () => {
+    expect(withSigmaContext("A", afterSdd, BRIEF, "C", true)).toBe("A");
+    const carried = queued("A", afterSdd, BRIEF, "C", true);
+    expect(blocks(carried)).toBe(1);
+    expect(splitSigmaContext(carried).text).toBe("A");
+    expect(splitSigmaContext(carried).context).toBe(splitSigmaContext(sddSent).context);
+  });
+
+  it("keeps each queued message true to its own setup whichever runs first", () => {
+    // A was composed under the delivered setup; B after the setup changed. Moving B ahead leaves A
+    // to run after B's setup, so A must name its own.
+    const a = queued("A", afterSdd, BRIEF, "C", true);
+    const b = queued("B", afterSdd, OTHER_BRIEF, "C", true);
+    expect(splitSigmaContext(a).context).toContain(BRIEF);
+    expect(splitSigmaContext(a).context).not.toContain(OTHER_BRIEF);
+    expect(splitSigmaContext(b).context).toContain(OTHER_BRIEF);
+    expect(splitSigmaContext(b).context).not.toContain(BRIEF);
+    // Reading them in either order ends under the setup of the message read last.
+    const readLast = (order: string[]) => splitSigmaContext(order.at(-1) ?? "").context;
+    expect(readLast([a, b])).toBe(splitSigmaContext(b).context);
+    expect(readLast([b, a])).toBe(splitSigmaContext(a).context);
+  });
+
+  it("carries the whole Team setup although the provider already read it", () => {
+    expect(withSigmaContext("A", afterTeam, "Review team", "Brief")).toBe("A");
+    const carried = queued("A", afterTeam, "Review team", "Brief", false);
+    expect(blocks(carried)).toBe(1);
+    expect(splitSigmaContext(carried).context).toBe(splitSigmaContext(teamSent).context);
+    expect(splitSigmaContext(carried).context).not.toContain(SDD_ENDED);
+  });
+
+  it("names an SDD setup it replaces anywhere in the history, not only the newest setup", () => {
+    const team = queued("A", afterSdd, "Review team", "Brief", false);
+    expect(splitSigmaContext(team).context).toContain(SDD_ENDED);
+    // SDD, then a delivered clear, then Team: the clear was the newest setup.
+    const cleared: Message[] = [
+      ...afterSdd,
+      { role: "user", text: withSigmaContext("Off", afterSdd, "", undefined) },
+    ];
+    expect(
+      splitSigmaContext(queued("A", cleared, "Review team", "Brief", false)).context,
+    ).toContain(SDD_ENDED);
+  });
+
+  it("carries the clear when leaving SDD, even if a clear was already sent", () => {
+    expect(splitSigmaContext(queued("A", afterSdd, "", undefined, false)).context).toBe(
+      CLEARED_SDD,
+    );
+    const cleared: Message[] = [
+      ...afterSdd,
+      { role: "user", text: withSigmaContext("Off", afterSdd, "", undefined) },
+    ];
+    // An ordinary send after it leaves the repeated clear out; a queued one cannot.
+    expect(withSigmaContext("A", cleared, "", undefined)).toBe("A");
+    expect(splitSigmaContext(queued("A", cleared, "", undefined, false)).context).toBe(CLEARED_SDD);
+  });
+
+  it("clears for a Team setup that is only queued ahead, without naming SDD", () => {
+    const ahead: Message[] = [{ role: "user", text: teamSent }];
+    expect(splitSigmaContext(queued("A", ahead, "", undefined, false)).context).toBe(CLEARED);
+  });
+
+  it("adds nothing to a chat that never held a setup", () => {
+    for (const history of [
+      [],
+      [{ role: "user", text: "hi" }],
+      [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "hello" },
+      ],
+    ]) {
+      expect(queued("A", history, "", undefined, false)).toBe("A");
+      expect(queued("A", history, "", undefined, true)).toBe("A");
+    }
+  });
+
+  it("keeps provider commands and already-contexted text as typed", () => {
+    expect(queued("/compact", afterSdd, BRIEF, "C", true)).toBe("/compact");
+    expect(queued("/compact", afterTeam, "Review team", "Brief", false)).toBe("/compact");
+    const already = `Hi\n\n${MARKER}\nx\n</sigma_context>`;
+    expect(queued(already, afterSdd, BRIEF, "C", true)).toBe(already);
+  });
+
+  it("still tells a path from a command when it leaves SDD", () => {
+    const sent = queued(PATH, afterSdd, "", undefined, false);
+    expect(splitSigmaContext(sent).text).toBe(PATH);
+    expect(splitSigmaContext(sent).context).toBe(CLEARED_SDD);
+  });
+
+  it("does not change an ordinary send", () => {
+    expect(withSigmaContext("A", afterSdd, BRIEF, "C", true, 0, false, false, false)).toBe("A");
+    expect(withSigmaContext("A", afterTeam, "Review team", "Brief", false, 0, false, false)).toBe(
+      "A",
+    );
+  });
+});
+
 describe("non-SDD sends are unchanged", () => {
   it("sends the first setup, dedups an identical repeat and resends on change", () => {
     const first = withSigmaContext("Build it", [], "Review team", "First brief");
