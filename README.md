@@ -146,14 +146,15 @@ The lead interviews you, then moves one feature through spec, design, tasks, imp
 
 - **Gates are model-directed.** The protocol tells the models to run gates and checks between stages. Sigma does not enforce them, so read the results yourself.
 - **Shipping is separate.** Permission to commit is not permission to push, open a PR, merge or deploy. The lead asks each time.
-- **Scope.** SDD sends from a single lead in a regular message and works only in the one existing checkout that chat resolves to. A generated [Team workflow](#workflows) is not available for SDD.
+- **Scope.** SDD sends from a single lead in a regular message. In a regular project it works in the one existing checkout that chat resolves to. In a [workspace capsule](#capsules) it works in the capsule root, across the tracked repositories, with no primary repository and no dependence on their order. A generated [Team workflow](#workflows) is not available for SDD.
+- **Git and consent follow the repository.** In a capsule, Git operations and the **Auto-commit** permission apply to the repository the lead actually selects for that change, not to the capsule as a whole. The lead asks once per feature and branch in each repository it commits to. Pushes, PRs, merges and deploys stay separate approvals.
 - **Full brief every time.** Every regular message repeats the whole SDD brief and a reminder to re-read the protocol files, so the lead keeps the roles, models and settings after a compacted context. Expand **Sigma context** to see it. This costs the brief’s size on each message.
 
 #### Protocol files and state
 
-Before a regular SDD message is sent, Sigma installs or verifies the protocol in `.sigma/sdd/1/` in the chat’s checkout. The files are untracked and Sigma never edits `.gitignore`. Do not commit them. Add the folder to your ignore rules if you want it hidden. A verified install writes nothing.
+Before a regular SDD message is sent, Sigma installs or verifies the protocol in `.sigma/sdd/1/` in the chat’s checkout. In a workspace capsule that folder is under the capsule root and is not copied into the member repositories. The files are untracked and Sigma never edits `.gitignore`. Do not commit them. Add the folder to your ignore rules if you want it hidden. A verified install writes nothing.
 
-Each feature keeps its documents and a lead-owned `.sdd.json` state file in `docs/features/<slug>/`. A new message resumes from the recorded stage. Only the lead edits that file.
+Each feature keeps its documents and a lead-owned `.sdd.json` state file in `docs/features/<slug>/`, also under the capsule root for a capsule and not in the member repositories. A new message resumes from the recorded stage. Only the lead edits that file. Each chat’s Team, SDD or Off mode stays independent, including between chats of the same capsule.
 
 Sigma checks the whole package before it writes anything, and checks again just before it creates each missing file. If an installed file differs from the bundled one, including a file you created or edited in the meantime, Sigma refuses to send and names the file instead of replacing it. T3’s file API has no exclusive create or compare-and-swap, so a change made in the instant between that last check and the write can still be overwritten. A link that points outside the checkout is refused, but a link that stays inside it is followed, so Sigma reads and writes its target.
 
@@ -228,7 +229,7 @@ New T3 releases can change the integration points. If an update fails, restore t
 | A tag is missing or the patch fails | Check the exact release number and [pinned commit](t3-version.json). An incompatible release needs an updated patch. |
 | A team is missing or no agents start | Check this device’s preset, enabled roles, provider availability and delegation tools. Check whether the chat is set to **Off**. |
 | A capsule cannot load | Use **Edit capsule** to recreate a missing `CAPSULE.md`. For a task file, reopen **Task capsules** and choose **Reload**. |
-| An SDD message is refused | A file in `.sigma/sdd/1/` differs from the bundled one. Keep what you need, move or delete the folder and send again. See [SDD mode](#sdd-mode). |
+| An SDD message is refused | A file in `.sigma/sdd/1/` (under the capsule root for a capsule) differs from the bundled one. Keep what you need, move or delete the folder and send again. See [SDD mode](#sdd-mode). |
 | The graph is missing | Complete a turn and check that **Lineage** is visible in thread details. |
 
 <details>
