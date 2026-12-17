@@ -177,7 +177,7 @@ describe("planSddSend", () => {
     expect(plan.kind === "blocked" && plan.error).toMatch(/draft was kept/);
   });
 
-  it("installs a task capsule protocol at the managed capsule root", () => {
+  it("installs a Local workspace send without a worktree at the capsule root", () => {
     const workspaceRoot = "/managed/capsules/task";
     expect(planSddSend(input({ workspaceProject: true, workspaceRoot }))).toEqual({
       kind: "install",
@@ -185,12 +185,18 @@ describe("planSddSend", () => {
     });
   });
 
-  it("blocks a workspace send whose turn would start outside the capsule root", () => {
+  it.each([
+    { worktreePath: "/worktrees/task" },
+    { worktreePath: "/managed/capsules/task" },
+    { worktreePath: "" },
+    { worktreePath: undefined },
+    { worktreeMode: true },
+  ])("blocks a workspace send that is not a Local thread without a worktree (%o)", (target) => {
     const workspace = { workspaceProject: true, workspaceRoot: "/managed/capsules/task" };
-    for (const target of [{ worktreePath: "/worktrees/task" }, { worktreeMode: true }]) {
-      const plan = planSddSend(input({ ...workspace, ...target }));
-      expect(plan.kind === "blocked" && plan.error).toMatch(/capsule root/);
-    }
+    const plan = planSddSend(input({ ...workspace, ...target }));
+    expect(plan.kind).toBe("blocked");
+    expect(plan.kind === "blocked" && plan.error).toMatch(/switch to Local mode/i);
+    expect(plan.kind === "blocked" && plan.error).toMatch(/draft was kept/i);
   });
 
   it("blocks a worktree that does not exist yet instead of falling back to the project root", () => {

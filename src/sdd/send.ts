@@ -109,13 +109,12 @@ export function planSddSend(input: SddSendInput): SddSendPlan {
         "gets its own folder when the first message is sent, so there is nowhere to install it " +
         "yet. Open a thread in a project, then use SDD. Your draft was kept.",
     );
-  if (
-    input.workspaceProject &&
-    (worktree !== "" ? input.worktreePath !== input.workspaceRoot : input.worktreeMode)
-  )
+  // T3 grants access to the capsule's tracked folders only when worktreePath is null.
+  if (input.workspaceProject && (input.worktreePath !== null || input.worktreeMode))
     return blocked(
-      "Workspace capsule SDD runs from the capsule root. Open a Local thread in this capsule " +
-        "to use SDD. Your draft was kept.",
+      "Workspace capsule SDD needs Local mode and a thread without an attached worktree. " +
+        "Switch to Local mode, or open a new Local thread in this capsule if this one already " +
+        "has a worktree. Your draft was kept.",
     );
   if (input.worktreeMode && worktree === "")
     return blocked(
