@@ -52,12 +52,37 @@ export function sddDeliveredHistory(projection: Projection): readonly Message[] 
 }
 
 /**
- * The delivered messages, then those still queued in queue order. A message that queues can be
- * moved ahead of the others, so it carries its whole setup and only asks whether any message here
- * holds one to detach. Cancelled and rolled-back runs have left the queue.
+ * The steers sent into a running turn that the provider has not confirmed reading, in thread order.
+ * The provider takes one up between its tool calls, so a later send cannot tell whether it still
+ * holds the setup. Such a steer may hold a setup to detach, but it never counts as one already shown.
+ */
+export function sddPendingSteers(projection: Projection): readonly Message[] {
+  const rolledBack = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  return projection.turnItems
+    .filter(
+      (item): item is UserItem =>
+        item.type === "user_message" &&
+        item.status === "pending" &&
+        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+        !(item.runId !== null && rolledBack.has(item.runId)),
+    )
+    .toSorted((left, right) => left.ordinal - right.ordinal)
+    .flatMap((item) => {
+      const message = messages.get(item.messageId);
+      return message?.role === "user" ? [message] : [];
+    });
+}
+
+/**
+ * The delivered messages, then pending steers, then those still queued in queue order. A message
+ * that queues can be moved ahead of the others, so it carries its whole setup and only asks whether
+ * any message here holds one to detach. Cancelled and rolled-back runs have left the queue.
  */
 export function sddQueuedHistory(projection: Projection): readonly Message[] {
-  const delivered = sddDeliveredHistory(projection);
+  const delivered = [...sddDeliveredHistory(projection), ...sddPendingSteers(projection)];
   const seen = new Set(delivered.map((message) => message.id));
   const messages = new Map(projection.messages.map((message) => [message.id, message]));
   const waiting = projection.runs
@@ -72,6 +97,19 @@ export function sddQueuedHistory(projection: Projection): readonly Message[] {
       return message?.role === "user" && !seen.has(message.id) ? [message] : [];
     });
   return [...delivered, ...waiting];
+}
+
+/**
+ * What a send passes to `withSigmaContext`. A send that queues, or that follows a steer the provider
+ * has not read, carries its whole setup and looks at every message that may hold one; any other send
+ * relies on what was read alone, so a pending steer can never leave a setup out.
+ */
+export function sddSendHistory(projection: Projection, queues: boolean) {
+  const selfContained = queues || sddPendingSteers(projection).length > 0;
+  return {
+    messages: selfContained ? sddQueuedHistory(projection) : sddDeliveredHistory(projection),
+    selfContained,
+  };
 }
 
 /** Whether the projected provider context was compacted since the newest full SDD block. */

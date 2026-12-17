@@ -1038,7 +1038,7 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109fd8c753c 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd3fbf9471 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -1,4 +1,6 @@
@@ -1065,7 +1065,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
    holdComposerSend,
    watchComposerSendEdits,
  } from "./preparingComposerImages";
-@@ -168,6 +171,31 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
+@@ -168,6 +171,27 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
  import type { SessionPhase } from "../../types";
  import type { DraftSessionState } from "../../composerDraftStore";
  import { draftSendGroup } from "../../lib/draftThreadGroup";
@@ -1089,15 +1089,11 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
 +  waitForCapsuleWatched,
 +} from "../sigma/sdd/capsuleGuard";
 +import { splitSigmaContext, withSigmaContext } from "../sigma/context";
-+import {
-+  sddCompactedSinceBrief,
-+  sddDeliveredHistory,
-+  sddQueuedHistory,
-+} from "../sigma/sdd/compaction";
++import { sddCompactedSinceBrief, sddSendHistory } from "../sigma/sdd/compaction";
  import type { ComposerHandleRef } from "../../composerHandleContext";
  import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
  import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
-@@ -225,6 +253,8 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
+@@ -225,6 +249,8 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
  type TimelineFollow = ReturnType<typeof useTimelineFollow>;
  
  interface ComposerSendInput {
@@ -1106,7 +1102,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1043,190 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1039,190 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
@@ -1297,7 +1293,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1249,122 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1245,117 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -1319,12 +1315,10 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
 +          )?.projection
 +        : undefined;
 +    const sigmaProjection = readSigmaProjection();
-+    // SDD, Team and Off leave a setup out or detach it only after a message the provider has read,
-+    // in the order it read them: a queued, cancelled or reordered message must never decide what a
-+    // later send omits. A message that queues itself can be moved ahead of the others, so it
-+    // carries its whole setup and looks at the queue only to see whether anything has to be
-+    // detached. Without the projection none of this can be told: SDD sends in full, and Team and
-+    // Off look at the thread's own messages but leave nothing out.
++    // SDD, Team and Off omit or detach a setup only after messages the provider has read. A send
++    // that queues, or follows a steer not yet read, can be moved ahead or read first, so it carries
++    // its whole setup and checks the rest only for what to detach. Without the projection SDD sends
++    // in full; Team and Off see the thread's messages but leave nothing out.
 +    let sigmaQueues = false;
 +    const readSigmaHistory = (projection: ReturnType<typeof readSigmaProjection>) => {
 +      if (!reuseSigmaHistory) return { messages: [], selfContained: false };
@@ -1334,10 +1328,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
 +          selfContained: sigmaQueues || (sigmaInUse && !setup.sdd),
 +        };
 +      }
-+      return {
-+        messages: sigmaQueues ? sddQueuedHistory(projection) : sddDeliveredHistory(projection),
-+        selfContained: sigmaQueues,
-+      };
++      return sddSendHistory(projection, sigmaQueues);
 +    };
 +    let sigmaHistory = readSigmaHistory(sigmaProjection);
 +    const readSddCompacted = (projection: ReturnType<typeof readSigmaProjection>) =>
@@ -1420,7 +1411,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1055,6 +1385,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1376,7 @@ export function useComposerSend(input: ComposerSendInput) {
        }).finally(() => {
          sendInFlightRef.current = false;
        });
@@ -1428,7 +1419,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
          projectIsGitRepo = false;
        }
-@@ -1094,6 +1425,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1094,6 +1416,13 @@ export function useComposerSend(input: ComposerSendInput) {
        dispatchMode,
        freshContext: freshArm !== undefined,
      });
@@ -1442,7 +1433,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      if (missingWorktreeBaseBranch) {
        setThreadError(
          threadIdForSend,
-@@ -1129,6 +1467,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1129,6 +1458,7 @@ export function useComposerSend(input: ComposerSendInput) {
          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
        });
        if (layoutApproval.status === "cancelled") return;
@@ -1450,7 +1441,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
        if (layoutApproval.status === "blocked") {
          setThreadError(threadIdForSend, layoutApproval.message);
          return;
-@@ -1172,7 +1511,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1172,7 +1502,7 @@ export function useComposerSend(input: ComposerSendInput) {
        model: ctxSelectedModel,
        models: ctxSelectedProviderModels,
        effort: ctxSelectedPromptEffort,
@@ -1459,7 +1450,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1527,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1518,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -1468,7 +1459,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1541,68 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1532,68 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -1537,7 +1528,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
-@@ -1247,11 +1648,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1247,11 +1639,13 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
@@ -1553,7 +1544,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
        );
        setDockedDraftHeroThreadKey((currentThreadKey) =>
          currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1284,11 +1687,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1284,11 +1678,13 @@ export function useComposerSend(input: ComposerSendInput) {
          images: composerAttachmentsSnapshot,
          draftTarget: composerDraftTarget,
        });
@@ -1569,7 +1560,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
          );
          setDockedDraftHeroThreadKey((currentThreadKey) =>
            currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1441,6 +1846,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1441,6 +1837,13 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
@@ -1583,7 +1574,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      if (sendQueuesBehindSetup) {
        setSetupQueueSendThreadKey(activeThreadKey);
      } else if (isCurrentRouteThread()) {
-@@ -1474,8 +1886,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1474,8 +1877,14 @@ export function useComposerSend(input: ComposerSendInput) {
          targets: multipleTargets,
          sendSnapshot,
          createdAt: messageCreatedAt,
@@ -1599,7 +1590,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
          readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
          buildOutgoingMessageContext,
          isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
-@@ -1548,6 +1966,16 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1548,6 +1957,16 @@ export function useComposerSend(input: ComposerSendInput) {
      );
  
      let failure: AtomCommandResult<unknown, unknown> | null = null;
@@ -1616,7 +1607,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
  
      if (failure === null && isServerThread) {
        const settingsResult = await persistThreadSettingsForNextTurn({
-@@ -1582,11 +2010,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1582,11 +2001,13 @@ export function useComposerSend(input: ComposerSendInput) {
          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
            handleNewThreadInActiveProject)
          : null;
@@ -1630,7 +1621,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
            message: {
              messageId: newMessageId(),
              role: "user",
-@@ -1604,6 +2034,15 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1604,6 +2025,15 @@ export function useComposerSend(input: ComposerSendInput) {
        }
      }
  
@@ -1646,7 +1637,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
      let backgroundDraftOpened = false;
      let turnStartSucceeded = false;
      if (failure === null && turnAttachmentsResult._tag === "Success") {
-@@ -1660,6 +2099,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1660,6 +2090,7 @@ export function useComposerSend(input: ComposerSendInput) {
          environmentId,
          input: {
            threadId: threadIdForSend,
@@ -1654,7 +1645,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..2b46b3226ba8c2b95e6dfdad50c2d109
            message: {
              messageId: messageIdForSend,
              role: "user",
-@@ -1766,7 +2206,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1766,7 +2197,14 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      if (failure !== null) {

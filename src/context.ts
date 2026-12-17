@@ -22,13 +22,10 @@ export function splitSigmaContext(text: string) {
 }
 
 /**
- * Appends the Sigma setup to a normal send as one removable `<sigma_context>` block. `sdd` marks
- * `team` as an SDD brief, sent whole with the reminder after a setup change or compaction; workspace
- * SDD adds the v1 cross-repo override. Only sends that set up or end SDD use T3's `isSlashCommand`
- * to tell paths and attachments from commands. Callers pass `sddDeliveredHistory`, in read order.
- * A message that queues can be moved ahead of the others, so its caller sets `selfContained` and
- * passes `sddQueuedHistory`: it carries its whole setup, or the clear if any message there held
- * one. A chat that never held a setup gets no clear.
+ * Appends the Sigma setup to a normal send as one removable `<sigma_context>` block; `sdd` marks
+ * `team` as an SDD brief. Callers pass `sddSendHistory`: what the provider read, or for a
+ * `selfContained` send every message that may hold a setup, so it carries its whole setup or the
+ * clear. Only an SDD setup there makes T3's `isSlashCommand` tell paths from commands.
  */
 export function withSigmaContext(
   text: string,
@@ -45,7 +42,8 @@ export function withSigmaContext(
     .filter(Boolean)
     .join("\n\n")
     .replaceAll(/<(\/?sigma_context)>/gi, "&lt;$1&gt;");
-  // The newest setup in `history`; a self-contained send also looks for any SDD one before it.
+  // The newest setup in `history`. A send that is not self-contained stops there, so `anySdd` is
+  // then that setup's own; a self-contained one also looks for any SDD setup before it.
   let previousContext: string | null = null;
   let compacted = false;
   let anySdd = false;
@@ -68,10 +66,10 @@ export function withSigmaContext(
       compacted = true;
     }
   }
-  const previousSdd = previousContext !== null && isSddContext(previousContext);
-  // Provider commands must reach the server with their exact arguments.
+  // Provider commands must reach the server with their exact arguments. Any SDD setup in what was
+  // read decides, not only the newest setup, since a Team queued after SDD does not end it.
   const command =
-    (context && sdd) || previousSdd
+    (context && sdd) || anySdd
       ? isSlashCommand({ text, attachments: Array.from({ length: attachments }) })
       : /^\s*\/\S/.test(text);
   if (command || splitSigmaContext(text).context !== null) return text;
@@ -97,5 +95,5 @@ export function withSigmaContext(
   return !selfContained &&
     (previousContext === replacement(false) || previousContext === replacement(true))
     ? text
-    : text + start + replacement(selfContained ? anySdd : previousSdd) + end;
+    : text + start + replacement(anySdd) + end;
 }

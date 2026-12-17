@@ -560,6 +560,27 @@ describe("self-contained sends for messages that queue", () => {
     expect(splitSigmaContext(sent).context).toBe(CLEARED_SDD);
   });
 
+  it("judges a path by any SDD setup in the history, not only the newest setup", () => {
+    // SDD was read, then a Team was queued: SDD is still in force until the Team runs.
+    const teamQueued: Message[] = [...afterSdd, { role: "user", text: teamSent }];
+    const sddEnded = `${CLEARED} ${SDD_ENDED}`;
+    const off = queued(PATH, teamQueued, "", undefined, false);
+    expect(splitSigmaContext(off).text).toBe(PATH);
+    expect(splitSigmaContext(off).context).toBe(sddEnded);
+    const team = queued(PATH, teamQueued, "Review team", "Brief", false);
+    expect(splitSigmaContext(team).text).toBe(PATH);
+    expect(splitSigmaContext(team).context).toContain(SDD_ENDED);
+    // Real commands stay exactly as typed, with and without attachments naming a setup.
+    for (const text of ["/compact", "  /model gpt-5", "/review\nthe diff"]) {
+      expect(queued(text, teamQueued, "", undefined, false), text).toBe(text);
+      expect(queued(text, teamQueued, "Review team", "Brief", false), text).toBe(text);
+    }
+    // Without any SDD setup, a path stays a command as it did, and a clean chat stays clean.
+    expect(queued(PATH, afterTeam, "", undefined, false)).toBe(PATH);
+    expect(queued(PATH, [{ role: "user", text: "hi" }], "", undefined, false)).toBe(PATH);
+    expect(queued(PATH, [], "", undefined, false)).toBe(PATH);
+  });
+
   it("does not change an ordinary send", () => {
     expect(withSigmaContext("A", afterSdd, BRIEF, "C", true, 0, false, false, false)).toBe("A");
     expect(withSigmaContext("A", afterTeam, "Review team", "Brief", false, 0, false, false)).toBe(

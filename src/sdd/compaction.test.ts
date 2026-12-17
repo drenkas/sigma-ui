@@ -2,7 +2,13 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { splitSigmaContext, withSigmaContext } from "../context";
-import { sddCompactedSinceBrief, sddDeliveredHistory, sddQueuedHistory } from "./compaction";
+import {
+  sddCompactedSinceBrief,
+  sddDeliveredHistory,
+  sddPendingSteers,
+  sddQueuedHistory,
+  sddSendHistory,
+} from "./compaction";
 
 type Projection = Parameters<typeof sddCompactedSinceBrief>[0];
 type Intent = "turn_start" | "queued_turn" | "steer" | "promoted_queued_to_steer";
@@ -234,6 +240,70 @@ describe("queued history", () => {
   });
 });
 
+describe("pending steers", () => {
+  const steer = (id: string, text = id, intent: Intent = "steer", ordinal?: number): Sent => ({
+    id,
+    text,
+    intent,
+    status: "pending",
+    startedAt: 10,
+    ...(ordinal === undefined ? {} : { ordinal }),
+  });
+
+  it("lists steers the provider has not read, steered or promoted, in thread order", () => {
+    const history = projection(
+      [
+        { id: "read", text: "read", completedAt: 10 },
+        steer("late", "late", "steer", 300),
+        steer("promoted", "promoted", "promoted_queued_to_steer", 200),
+        { id: "queued", text: "queued", intent: "queued_turn", status: "pending" },
+        // Read, dropped by Stop, rolled back, or not a steer at all.
+        { id: "done", text: "done", intent: "steer", completedAt: 20 },
+        { id: "failed", text: "failed", intent: "steer", status: "failed" },
+        { ...steer("rolled", "rolled", "steer", 400), runId: "run-rolled" },
+      ],
+      [],
+      [{ id: "run-rolled", status: "rolled_back" }],
+    );
+    expect(ids(sddPendingSteers(history))).toEqual(["promoted", "late"]);
+  });
+
+  it("is never part of what the provider read", () => {
+    const history = projection([steer("a", full("Start", "Brief A"))]);
+    expect(ids(sddDeliveredHistory(history))).toEqual([]);
+    expect(next("Next", history, "Brief A")).toBe(full("Next", "Brief A"));
+  });
+
+  it("joins the queued history once, ahead of what still waits, even when it was requeued", () => {
+    const history = projection(
+      [
+        { id: "read", text: "read", completedAt: 10 },
+        steer("steer"),
+        { id: "waiting", text: "waiting", intent: "queued_turn", status: "pending" },
+      ],
+      [],
+      [
+        { id: "run-waiting", status: "queued", userMessageId: "waiting", queuePosition: 1 },
+        // A steer left unread when its run ended runs next as a queued run of its own.
+        { id: "run-requeued", status: "queued", userMessageId: "steer", queuePosition: 0 },
+      ],
+    );
+    expect(ids(sddQueuedHistory(history))).toEqual(["read", "steer", "waiting"]);
+  });
+
+  it("makes a send carry its whole setup, and only when a steer is pending", () => {
+    const none = projection([{ id: "read", text: "read", completedAt: 10 }]);
+    expect(sddSendHistory(none, false)).toEqual({
+      messages: sddDeliveredHistory(none),
+      selfContained: false,
+    });
+    expect(sddSendHistory(none, true).selfContained).toBe(true);
+    const steered = projection([{ id: "read", text: "read", completedAt: 10 }, steer("steer")]);
+    expect(ids(sddSendHistory(steered, false).messages)).toEqual(["read", "steer"]);
+    expect(sddSendHistory(steered, false).selfContained).toBe(true);
+  });
+});
+
 describe("Sigma sends after a queued message", () => {
   const A = "Brief A";
   const B = "Brief B";
@@ -265,6 +335,7 @@ describe("Sigma sends after a queued message", () => {
       true,
     );
   const contextOf = (text: string) => splitSigmaContext(text).context;
+  const teamSetup = withSigmaContext("Start", [], "Review team", "Brief");
 
   it("lets a queued SDD message be moved ahead of one queued before it", () => {
     const history = projection([delivered()]);
@@ -377,6 +448,158 @@ describe("Sigma sends after a queued message", () => {
     // Cancelled before it ran, B was never read: the send that goes back to B carries it.
     expect(team("Next", cancelled, "Brief B")).toBe(team("Next", projection([]), "Brief B"));
     expect(team("Next", cancelled, "Brief A")).toBe("Next");
+  });
+
+  describe("with a steer the provider has not read", () => {
+    const steer = (id: string, text: string, intent: Intent = "steer"): Sent => ({
+      id,
+      text,
+      intent,
+      status: "pending",
+      startedAt: 10,
+    });
+    const path = "/src/a.ts needs review";
+    /** What the composer sends: its history is a queue's, or a steer's behind a pending steer. */
+    const send = (
+      text: string,
+      history: Projection,
+      setup: { team: string; capsule?: string; sdd?: boolean },
+      queues = false,
+    ) => {
+      const read = sddSendHistory(history, queues);
+      return withSigmaContext(
+        text,
+        read.messages,
+        setup.team,
+        setup.capsule,
+        setup.sdd ?? false,
+        0,
+        false,
+        sddCompactedSinceBrief(history),
+        read.selfContained,
+      );
+    };
+    const off = { team: "" };
+
+    it("clears a Team or SDD steer that a queued Off message would otherwise leave active", () => {
+      for (const [setup, cleared] of [
+        [teamSetup, CLEARED],
+        [full("Start", A), `${CLEARED} ${SDD_ENDED}`],
+      ] as const) {
+        for (const intent of ["steer", "promoted_queued_to_steer"] as const) {
+          // The chat held no setup before the steer, and the steer is still unread.
+          const history = projection([steer("s", setup, intent)]);
+          expect(contextOf(send("Off", history, off, true)), intent).toBe(cleared);
+          // Behind a delivered setup, the pending one still decides what to name.
+          const behind = projection([delivered(teamSetup), steer("s", setup, intent)]);
+          expect(contextOf(send("Off", behind, off, true)), intent).toBe(cleared);
+        }
+      }
+    });
+
+    it("clears for another steer sent before the first was read", () => {
+      const history = projection([steer("s", full("Start", A))]);
+      expect(contextOf(send("Off", history, off))).toBe(`${CLEARED} ${SDD_ENDED}`);
+      // A clear that is itself still pending is not relied on either.
+      const again = projection([
+        steer("s", full("Start", A)),
+        steer("clear", send("Off", history, off)),
+      ]);
+      expect(contextOf(send("Off again", again, off))).toBe(`${CLEARED} ${SDD_ENDED}`);
+    });
+
+    it("never lets a pending steer leave out a setup the provider has not read", () => {
+      // The steer is not read yet, so the same setup again must not rely on it.
+      const history = projection([steer("s", teamSetup)]);
+      expect(send("Next", history, { team: "Review team", capsule: "Brief" })).toBe(
+        withSigmaContext("Next", [], "Review team", "Brief"),
+      );
+      const sdd = projection([steer("s", full("Start", A))]);
+      expect(send("Next", sdd, { team: A, sdd: true })).toBe(full("Next", A));
+    });
+
+    it("sends a refresh that delivered history needs even when a steer is pending", () => {
+      // The brief was read, then the context was compacted; a steer that repeats it is unread.
+      const brief = full("Start", A);
+      const compacted = projection(
+        [delivered(brief), steer("s", brief)],
+        [{ startedAt: 12, completedAt: 20 }],
+      );
+      expect(send("Next", compacted, { team: A, sdd: true })).toBe(full("Next", A));
+      // Ordinary delivered history still leaves the unchanged brief out.
+      expect(send("Next", projection([delivered(brief)]), { team: A, sdd: true })).toBe("Next");
+    });
+
+    it("adds nothing to a chat that never held a setup, steered or not", () => {
+      const history = projection([steer("s", "hello"), { id: "r", text: "hi", completedAt: 5 }]);
+      expect(send("Off", history, off, true)).toBe("Off");
+      expect(send("Off", history, off)).toBe("Off");
+      expect(send(path, history, off)).toBe(path);
+    });
+
+    it("keeps real commands as typed and a path as a message when clearing", () => {
+      const history = projection([steer("s", full("Start", A))]);
+      expect(send("/compact", history, off)).toBe("/compact");
+      expect(contextOf(send(path, history, off))).toBe(`${CLEARED} ${SDD_ENDED}`);
+    });
+  });
+
+  describe("a path sent after SDD was followed by a queued Team", () => {
+    const path = "/src/a.ts needs review";
+    const team = withSigmaContext("Queued", [], "Review team", "Brief");
+    const history = projection([delivered(), pending("team", team)], [], [queuedRun("team", 1)]);
+    const send = (text: string, setup: { team: string; capsule?: string }) =>
+      withSigmaContext(
+        text,
+        sddQueuedHistory(history),
+        setup.team,
+        setup.capsule,
+        false,
+        0,
+        false,
+        false,
+        true,
+      );
+
+    it("still clears SDD for Off, since SDD stays in force until the Team runs", () => {
+      const sent = send(path, { team: "" });
+      expect(splitSigmaContext(sent).text).toBe(path);
+      expect(contextOf(sent)).toBe(`${CLEARED} ${SDD_ENDED}`);
+    });
+
+    it("still carries a Team setup that replaces it, naming SDD", () => {
+      const sent = send(path, { team: "Review team", capsule: "Brief" });
+      expect(splitSigmaContext(sent).text).toBe(path);
+      expect(contextOf(sent)).toContain(SDD_ENDED);
+      expect(contextOf(sent)).toContain("Review team");
+    });
+
+    it("keeps actual provider commands exactly as typed", () => {
+      for (const text of ["/compact", "  /model gpt-5", "/review\nthe diff"]) {
+        expect(send(text, { team: "" }), text).toBe(text);
+        expect(send(text, { team: "Review team", capsule: "Brief" }), text).toBe(text);
+      }
+    });
+
+    it("leaves a path alone when no SDD was ever involved", () => {
+      const onlyTeam = projection(
+        [delivered(teamSetup), pending("team", team)],
+        [],
+        [queuedRun("team", 1)],
+      );
+      const sent = withSigmaContext(
+        path,
+        sddQueuedHistory(onlyTeam),
+        "",
+        undefined,
+        false,
+        0,
+        false,
+        false,
+        true,
+      );
+      expect(sent).toBe(path);
+    });
   });
 });
 
