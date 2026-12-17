@@ -1,6 +1,7 @@
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import type {
   EnvironmentId,
+  ModelSelection,
   OrchestratorMcpTaskRole,
   ProjectId,
   ProviderOptionDescriptor,
@@ -8,13 +9,22 @@ import type {
   ServerProviderModel,
   ThreadId,
 } from "@t3tools/contracts";
+import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { readLocalStorageValue } from "~/hooks/useLocalStorage";
 
+import { buildSddBrief, DEFAULT_SDD_SETTINGS, type SddRoleId } from "../sdd/profile";
+
+/** The Team roles. SDD adds three more; `SddRoleId` lists all eight. */
 export const TEAM_ROLE_IDS = ["research", "workers", "review", "ui", "qa"] as const;
 export type TeamRoleId = (typeof TEAM_ROLE_IDS)[number];
+
+/** What a preset does when it is active. Presets saved before SDD existed read as Team. */
+export const TEAM_MODES = ["team", "sdd"] as const;
+export type TeamMode = (typeof TEAM_MODES)[number];
+export type ThreadMode = TeamMode | "off";
 
 const TeamOptionSchema = Schema.Struct({
   id: Schema.String,
@@ -41,12 +51,37 @@ export type TeamRole = typeof TeamRoleSchema.Type;
 
 export const EMPTY_ROLE: TeamRole = { enabled: false, members: [], instructions: "" };
 
+/** Roles added after the first presets were saved; those read them as off. */
+const OptionalRoleSchema = TeamRoleSchema.pipe(
+  Schema.withDecodingDefault(Effect.succeed(EMPTY_ROLE)),
+);
+
+/** Each field falls back on its own, so a preset saved with fewer settings keeps the rest. */
+const SddSettingsSchema = Schema.Struct({
+  depth: Schema.Literals(["quick", "standard", "full"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SDD_SETTINGS.depth)),
+  ),
+  artifactLanguage: Schema.Literals(["en", "uk"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SDD_SETTINGS.artifactLanguage)),
+  ),
+  autoCommit: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SDD_SETTINGS.autoCommit)),
+  ),
+});
+
 const TeamProfileSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  /** Added with SDD; presets saved before it are Team. */
+  mode: Schema.Literals(TEAM_MODES).pipe(Schema.withDecodingDefault(Effect.succeed("team"))),
+  /** Used in SDD mode only, and kept while the preset is in Team mode. */
+  sdd: SddSettingsSchema.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_SDD_SETTINGS))),
   roles: Schema.Struct({
-    /** Added after the first presets were saved; those read it as off. */
-    research: TeamRoleSchema.pipe(Schema.withDecodingDefault(Effect.succeed(EMPTY_ROLE))),
+    /** SDD-only roles. A Team never reads them, and they keep their content when the mode flips. */
+    analyst: OptionalRoleSchema,
+    architect: OptionalRoleSchema,
+    planner: OptionalRoleSchema,
+    research: OptionalRoleSchema,
     workers: TeamRoleSchema,
     review: TeamRoleSchema,
     ui: TeamRoleSchema,
@@ -55,17 +90,28 @@ const TeamProfileSchema = Schema.Struct({
 });
 export type TeamProfile = typeof TeamProfileSchema.Type;
 
-/** A thread's explicit choice, including off, takes precedence over shared defaults. */
+const ThreadOverrideSchema = Schema.Struct({
+  threadId: Schema.String,
+  mode: Schema.optional(Schema.Literals(TEAM_MODES)),
+  off: Schema.optional(Schema.Boolean),
+});
+
 export const TeamsStoreSchema = Schema.Struct({
   profiles: Schema.Array(TeamProfileSchema),
   threads: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   projects: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  threadOverrides: Schema.Array(ThreadOverrideSchema).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
 });
 export type TeamsStore = typeof TeamsStoreSchema.Type;
 
-export const EMPTY_TEAMS_STORE: TeamsStore = { profiles: [], threads: {}, projects: {} };
-
-const MAX_REMEMBERED_THREADS = 300;
+export const EMPTY_TEAMS_STORE: TeamsStore = {
+  profiles: [],
+  threads: {},
+  projects: {},
+  threadOverrides: [],
+};
 
 export function teamsStorageKey(environmentId: EnvironmentId): string {
   return `sigma:teams:v1:${environmentId}`;
@@ -79,11 +125,17 @@ export function createTeamProfile(input: {
   id: string;
   name: string;
   firstWorker?: TeamMember | null;
+  mode?: TeamMode;
 }): TeamProfile {
   return {
     id: input.id,
     name: input.name,
+    mode: input.mode ?? "team",
+    sdd: DEFAULT_SDD_SETTINGS,
     roles: {
+      analyst: EMPTY_ROLE,
+      architect: EMPTY_ROLE,
+      planner: EMPTY_ROLE,
       research: EMPTY_ROLE,
       workers: input.firstWorker
         ? { enabled: true, members: [input.firstWorker], instructions: "" }
@@ -101,6 +153,18 @@ export function resolveActiveProfileId(
   threadId: ThreadId,
   capsuleProfileId?: string | null,
 ): string | null {
+  return findThreadOverride(store, threadId)?.off
+    ? null
+    : resolveThreadProfileId(store, projectId, threadId, capsuleProfileId);
+}
+
+/** The selected or inherited preset, also available while the thread is explicitly off. */
+export function resolveThreadProfileId(
+  store: TeamsStore,
+  projectId: ProjectId | null,
+  threadId: ThreadId,
+  capsuleProfileId?: string | null,
+): string | null {
   const id = Object.hasOwn(store.threads, threadId)
     ? (store.threads[threadId] ?? null)
     : (capsuleProfileId ??
@@ -110,18 +174,132 @@ export function resolveActiveProfileId(
   return id && store.profiles.some((profile) => profile.id === id) ? id : null;
 }
 
+function findThreadOverride(store: TeamsStore, threadId: ThreadId) {
+  return store.threadOverrides.find((entry) => entry.threadId === threadId);
+}
+
+export function resolveThreadMode(
+  store: TeamsStore,
+  threadId: ThreadId,
+  profile: TeamProfile | null | undefined,
+): ThreadMode {
+  const override = findThreadOverride(store, threadId);
+  if (
+    !profile ||
+    override?.off ||
+    (Object.hasOwn(store.threads, threadId) && store.threads[threadId] === null)
+  ) {
+    return "off";
+  }
+  return override?.mode ?? profile.mode;
+}
+
+function updateThreadOverride(
+  store: TeamsStore,
+  override: typeof ThreadOverrideSchema.Type,
+  threads: TeamsStore["threads"],
+): TeamsStore {
+  return {
+    ...store,
+    threads,
+    threadOverrides: [
+      ...store.threadOverrides.filter((entry) => entry.threadId !== override.threadId),
+      override,
+    ],
+  };
+}
+
 export function withActiveProfile(
   store: TeamsStore,
   threadId: ThreadId,
   profileId: string | null,
 ): TeamsStore {
-  const { [threadId]: _previous, ...rest } = store.threads;
-  const entries = Object.entries(rest);
-  const kept = entries.slice(Math.max(0, entries.length - (MAX_REMEMBERED_THREADS - 1)));
+  if (profileId === null) return withThreadMode(store, threadId, "off");
+  return updateThreadOverride(
+    store,
+    { threadId, mode: findThreadOverride(store, threadId)?.mode },
+    { ...store.threads, [threadId]: profileId },
+  );
+}
+
+export function withThreadMode(
+  store: TeamsStore,
+  threadId: ThreadId,
+  mode: ThreadMode,
+): TeamsStore {
+  if (mode === "off") {
+    return updateThreadOverride(
+      store,
+      { threadId, mode: findThreadOverride(store, threadId)?.mode, off: true },
+      store.threads,
+    );
+  }
+  return updateThreadOverride(store, { threadId, mode }, withoutLegacyOff(store, threadId));
+}
+
+function withoutLegacyOff(store: TeamsStore, threadId: ThreadId): TeamsStore["threads"] {
+  if (!Object.hasOwn(store.threads, threadId) || store.threads[threadId] !== null) {
+    return store.threads;
+  }
+  const { [threadId]: _off, ...threads } = store.threads;
+  return threads;
+}
+
+/** Inherit the selected preset's mode and release explicit Off. */
+export function withoutThreadMode(store: TeamsStore, threadId: ThreadId): TeamsStore {
+  const threads = withoutLegacyOff(store, threadId);
+  return Object.hasOwn(threads, threadId)
+    ? updateThreadOverride(store, { threadId }, threads)
+    : withoutThreadOverrides(store, threadId);
+}
+
+/** Inherit both the preset selection and its mode from the capsule or project. */
+export function withoutThreadOverrides(store: TeamsStore, threadId: ThreadId): TeamsStore {
+  const { [threadId]: _previous, ...threads } = store.threads;
   return {
     ...store,
-    threads: { ...Object.fromEntries(kept), [threadId]: profileId },
+    threads,
+    threadOverrides: store.threadOverrides.filter((entry) => entry.threadId !== threadId),
   };
+}
+
+/** Whether the chat itself chose Off, with the Off flag or a legacy `null` selection. */
+export function threadIsExplicitlyOff(store: TeamsStore, threadId: ThreadId): boolean {
+  return (
+    findThreadOverride(store, threadId)?.off === true ||
+    (Object.hasOwn(store.threads, threadId) && store.threads[threadId] === null)
+  );
+}
+
+/**
+ * A mode picked for one chat. The pick is the chat's own and stays across preset switches, even
+ * when it matches the current preset's default. A chat that chose Off, legacy `null` included,
+ * stays off and keeps the pick for later. A chat that no preset reaches yet stays inactive and
+ * runs in the picked mode once a project or capsule default gives it one.
+ */
+export function withChosenThreadMode(
+  store: TeamsStore,
+  threadId: ThreadId,
+  mode: TeamMode,
+): TeamsStore {
+  const chosen = withThreadMode(store, threadId, mode);
+  return threadIsExplicitlyOff(store, threadId) ? withThreadMode(chosen, threadId, "off") : chosen;
+}
+
+/**
+ * Points a running chat at `target` without changing the mode it runs in. A chat that follows its
+ * preset's default keeps that mode as its own when the target's default differs.
+ */
+export function withSwitchedProfile(
+  store: TeamsStore,
+  threadId: ThreadId,
+  target: TeamProfile,
+  mode: TeamMode,
+): TeamsStore {
+  const switched = withActiveProfile(store, threadId, target.id);
+  return resolveThreadMode(switched, threadId, target) === mode
+    ? switched
+    : withThreadMode(switched, threadId, mode);
 }
 
 export function withProfile(store: TeamsStore, profile: TeamProfile): TeamsStore {
@@ -141,19 +319,33 @@ export function withoutProfile(store: TeamsStore, profileId: string): TeamsStore
       Object.entries(record).map(([key, value]) => [key, value === profileId ? null : value]),
     );
   return {
+    ...store,
     profiles: store.profiles.filter((profile) => profile.id !== profileId),
     threads: clear(store.threads),
     projects: clear(store.projects),
   };
 }
 
-export function withRole(profile: TeamProfile, roleId: TeamRoleId, role: TeamRole): TeamProfile {
+export function withRole(profile: TeamProfile, roleId: SddRoleId, role: TeamRole): TeamProfile {
   return { ...profile, roles: { ...profile.roles, [roleId]: role } };
 }
 
+/** Switches the mode only: roles, members, instructions and SDD settings are all kept. */
+export function withMode(profile: TeamProfile, mode: TeamMode): TeamProfile {
+  return { ...profile, mode };
+}
+
+/**
+ * Whether a Team preset can delegate now: it has an enabled Team role with a model. An SDD preset is
+ * never a team, even if it still holds Team roles, so nothing that asks for a team (the brief, the
+ * generated workflow) can pick one up. SDD needs no model and has its own brief.
+ */
 export function profileIsActive(profile: TeamProfile): boolean {
-  return TEAM_ROLE_IDS.some(
-    (roleId) => profile.roles[roleId].enabled && profile.roles[roleId].members.length > 0,
+  return (
+    profile.mode === "team" &&
+    TEAM_ROLE_IDS.some(
+      (roleId) => profile.roles[roleId].enabled && profile.roles[roleId].members.length > 0,
+    )
   );
 }
 
@@ -186,11 +378,20 @@ export function findProviderModel(
   };
 }
 
-/** The one control the editor offers per model: its reasoning effort, when the provider has one. */
+/**
+ * The one control the editor offers per model: its reasoning effort, when the provider has one.
+ * Pass the chosen options to read the effort actually selected instead of the provider default.
+ */
 export function reasoningDescriptor(
   model: ServerProviderModel | null | undefined,
+  selections?: ModelSelection["options"] | null,
 ): ProviderOptionDescriptor | null {
-  return model?.capabilities?.optionDescriptors?.find(isReasoningControl) ?? null;
+  if (!model?.capabilities) return null;
+  return (
+    getProviderOptionDescriptors({ caps: model.capabilities, selections }).find(
+      isReasoningControl,
+    ) ?? null
+  );
 }
 
 // Agent prompt text stays English (docs/internals/14_i18n.md).
@@ -249,7 +450,7 @@ function memberTarget(member: TeamMember): string {
   });
 }
 
-/** The user-visible instruction for one preset; empty when no enabled role has a model. */
+/** The Team instruction for a preset; empty in SDD mode or when no enabled role has a model. */
 export function buildTeamBrief(profile: TeamProfile): string {
   if (!profileIsActive(profile)) return "";
   const sections = TEAM_ROLE_IDS.flatMap((roleId) => {
@@ -271,20 +472,47 @@ export function buildTeamBrief(profile: TeamProfile): string {
   ].join("\n\n");
 }
 
+/** What to send with a message: the lead brief, and whether it is an SDD brief or a Team one. */
+export interface TeamSetup {
+  readonly brief: string;
+  readonly sdd: boolean;
+}
+
+const NO_SETUP: TeamSetup = { brief: "", sdd: false };
+
+/** An SDD preset sends its own brief, whether or not it has any model; a Team never sends SDD. */
+export function buildTeamSetup(profile: TeamProfile): TeamSetup {
+  return profile.mode === "sdd"
+    ? { brief: buildSddBrief(profile), sdd: true }
+    : { brief: buildTeamBrief(profile), sdd: false };
+}
+
 /**
- * The team instruction to send with the next message of a thread, or "" when the team is off.
- * A capsule can suggest a default until the user chooses or disables a team here.
+ * The setup to send with the next message of a thread: empty when orchestration is off. A capsule
+ * can suggest a default until the user chooses or disables a preset here.
  */
+export function readTeamSetup(
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null,
+  threadId: ThreadId,
+  profileId?: string | null,
+): TeamSetup {
+  const store = readTeamsStore(environmentId);
+  const id = resolveActiveProfileId(store, projectId, threadId, profileId);
+  const profile = id ? store.profiles.find((candidate) => candidate.id === id) : undefined;
+  const mode = resolveThreadMode(store, threadId, profile);
+  return profile && mode !== "off" ? buildTeamSetup(withMode(profile, mode)) : NO_SETUP;
+}
+
+/** The Team instruction of a thread, or "" when it is off or its preset is in SDD mode. */
 export function readTeamBrief(
   environmentId: EnvironmentId,
   projectId: ProjectId | null,
   threadId: ThreadId,
   profileId?: string | null,
 ): string {
-  const store = readTeamsStore(environmentId);
-  const id = resolveActiveProfileId(store, projectId, threadId, profileId);
-  const profile = id ? store.profiles.find((candidate) => candidate.id === id) : undefined;
-  return profile ? buildTeamBrief(profile) : "";
+  const setup = readTeamSetup(environmentId, projectId, threadId, profileId);
+  return setup.sdd ? "" : setup.brief;
 }
 
 export function listTeamProfiles(

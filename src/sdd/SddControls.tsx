@@ -73,10 +73,16 @@ const LANGUAGE_NAMES: Record<SddArtifactLanguage, string> = { en: "English", uk:
 const FIELD_LABEL = "font-medium text-xs";
 const FIELD_HINT = "text-muted-foreground text-xs";
 
+/**
+ * The mode of one chat. With `presetDefault`, the hint says the choice is local to the chat and
+ * names the preset default. An explicit choice stays set even if it matches the preset default.
+ */
 export function OrchestrationModeControl(props: {
   mode: OrchestrationMode;
+  presetDefault?: OrchestrationMode;
   onChange: (mode: OrchestrationMode) => void;
 }) {
+  const gt = useGT();
   const messages = useMessages();
   const labelId = useId();
   const hintId = useId();
@@ -111,6 +117,14 @@ export function OrchestrationModeControl(props: {
       </div>
       <p id={hintId} className={FIELD_HINT}>
         {messages(MODE_DESCRIPTIONS[props.mode])}
+        {props.presetDefault ? (
+          <>
+            {" "}
+            {gt`This chat only; the preset default is ${{
+              mode: messages(MODE_LABELS[props.presetDefault]),
+            }}.`}
+          </>
+        ) : null}
       </p>
     </div>
   );

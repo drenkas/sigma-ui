@@ -16,8 +16,8 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { profileIsActive, readTeamsStore } from "./teams/teams";
-import { teamWorkflowDraft, teamWorkflowSteps } from "./teamWorkflow";
+import { readTeamsStore } from "./teams/teams";
+import { teamWorkflowDraft, teamWorkflowProfiles, teamWorkflowSteps } from "./teamWorkflow";
 
 export function TeamWorkflowDialog({
   environmentId,
@@ -48,7 +48,7 @@ export function TeamWorkflowDialog({
       open={open}
       onOpenChange={(next) => {
         if (next) {
-          const teams = readTeamsStore(environmentId).profiles.filter(profileIsActive);
+          const teams = teamWorkflowProfiles(readTeamsStore(environmentId).profiles);
           setProfiles(teams);
           setProfileId(teams[0]?.id ?? "");
           setSteps(teams[0] ? teamWorkflowSteps(teams[0]) : []);

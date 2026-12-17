@@ -1,4 +1,4 @@
-import type { TeamProfile, TeamRoleId } from "./teams/teams";
+import { profileIsActive, type TeamProfile, type TeamRoleId } from "./teams/teams";
 
 const duties: Record<TeamRoleId, string> = {
   research:
@@ -9,7 +9,17 @@ const duties: Record<TeamRoleId, string> = {
   qa: "Verify the changes and report results and remaining gaps.",
 };
 
+/**
+ * The presets a generated workflow may start from: Team presets with a model. SDD is a single lead
+ * working in a chat with its own protocol, so it has no workflow, whatever roles the preset holds.
+ */
+export function teamWorkflowProfiles(profiles: ReadonlyArray<TeamProfile>) {
+  return profiles.filter(profileIsActive);
+}
+
 export function teamWorkflowSteps(profile: TeamProfile) {
+  // Checked here too, so no way of picking a preset can turn an SDD one into steps.
+  if (!profileIsActive(profile)) return [];
   return (["research", "workers", "ui", "review", "qa"] as const).flatMap((role) => {
     const config = profile.roles[role];
     if (!config.enabled) return [];

@@ -1,5 +1,5 @@
 diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
-index c7a76338040dbb82b934eadc26a791c8c4f914d2..31eb94fa7ef645f50c6b3d7ae642009e5ce0bcfa 100644
+index c7a76338040dbb82b934eadc26a791c8c4f914d2..505fc45fa3f940b949840ad928d5d2651b4c6b13 100644
 --- a/apps/web/src/components/ChatView.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.browser.test.tsx
 @@ -13,8 +13,10 @@ import { AppRoot } from "~/AppRoot";
@@ -48,72 +48,72 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..31eb94fa7ef645f50c6b3d7ae642009e
 +  { before: "Old team brief", after: "" },
 +  { before: "", after: "New team brief" },
 +  { before: "Old team brief", after: "Updated team brief" },
-+])("keeps an attachment draft when its Team or Off setup changes before dispatch ($before → $after)", async ({
-+  before,
-+  after,
-+}) => {
-+  const thread = threadWithHistory("team-attachment-wait", 1);
-+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-+  using setup = vi.spyOn(teams, "readTeamSetup").mockReturnValue({ brief: before, sdd: false });
-+  const verifying = Promise.withResolvers<void>();
-+  const verified = Promise.withResolvers<void>();
-+  using _uploads = acceptAttachmentUploads(() => {
-+    verifying.resolve();
-+    return verified.promise;
-+  });
-+  __setClientSettingsForTests({
-+    ...DEFAULT_CLIENT_SETTINGS,
-+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-+  });
-+  const router = getRouter(
-+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-+  );
-+  await router.load();
-+  await using _app = await render(<AppRoot router={router} />, { router: false });
-+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-+  const editor = page.getByTestId("composer-editor");
-+  await editor.click();
-+  const clipboardData = new DataTransfer();
-+  clipboardData.items.add(new File([PNG], "team-shot.png", { type: "image/png" }));
-+  editor
-+    .element()
-+    .dispatchEvent(
-+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
++])(
++  "keeps an attachment draft when its Team or Off setup changes before dispatch ($before → $after)",
++  async ({ before, after }) => {
++    const thread = threadWithHistory("team-attachment-wait", 1);
++    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
++    using setup = vi.spyOn(teams, "readTeamSetup").mockReturnValue({ brief: before, sdd: false });
++    const verifying = Promise.withResolvers<void>();
++    const verified = Promise.withResolvers<void>();
++    using _uploads = acceptAttachmentUploads(() => {
++      verifying.resolve();
++      return verified.promise;
++    });
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
 +    );
-+  const image = page.getByRole("img", { name: "team-shot.png" });
-+  await expect.element(image).toBeVisible();
-+  await vi.waitFor(() =>
-+    expect(Object.values(useAttachmentUploadStore.getState().uploadsByImageId)).toContainEqual(
-+      expect.objectContaining({ status: "ready", attachmentId: "upload-1" }),
-+    ),
-+  );
-+  await insertText("Describe this image");
-+  await userEvent.keyboard("{Enter}");
-+  await verifying.promise;
-+  setup.mockReturnValue({ brief: after, sdd: false });
-+  verified.resolve();
++    await router.load();
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
++    const editor = page.getByTestId("composer-editor");
++    await editor.click();
++    const clipboardData = new DataTransfer();
++    clipboardData.items.add(new File([PNG], "team-shot.png", { type: "image/png" }));
++    editor
++      .element()
++      .dispatchEvent(
++        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
++      );
++    const image = page.getByRole("img", { name: "team-shot.png" });
++    await expect.element(image).toBeVisible();
++    await vi.waitFor(() =>
++      expect(Object.values(useAttachmentUploadStore.getState().uploadsByImageId)).toContainEqual(
++        expect.objectContaining({ status: "ready", attachmentId: "upload-1" }),
++      ),
++    );
++    await insertText("Describe this image");
++    await userEvent.keyboard("{Enter}");
++    await verifying.promise;
++    setup.mockReturnValue({ brief: after, sdd: false });
++    verified.resolve();
 +
-+  await expect
-+    .element(page.getByText("Draft changed while preparing this message. Review it and send again."))
-+    .toBeVisible();
-+  await expect.element(editor).toHaveTextContent("Describe this image");
-+  await expect.element(image).toBeVisible();
-+  const messages = () =>
-+    dispatchedCommands().filter((command) => command.type === "message.dispatch");
-+  expect(messages()).toEqual([]);
++    await expect
++      .element(
++        page.getByText("Draft changed while preparing this message. Review it and send again."),
++      )
++      .toBeVisible();
++    await expect.element(editor).toHaveTextContent("Describe this image");
++    await expect.element(image).toBeVisible();
++    const messages = () =>
++      dispatchedCommands().filter((command) => command.type === "message.dispatch");
++    expect(messages()).toEqual([]);
 +
-+  await editor.click();
-+  await userEvent.keyboard("{Enter}");
-+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
-+  const sent = messages()[0];
-+  expect(sent?.attachments).toEqual([
-+    expect.objectContaining({ type: "image", id: "upload-1" }),
-+  ]);
-+  expect(sent?.text).toContain("Describe this image");
-+  if (before) expect(sent?.text).not.toContain(before);
-+  if (after) expect(sent?.text).toContain(after);
-+  else expect(sent?.text).not.toContain("<sigma_context>");
-+});
++    await editor.click();
++    await userEvent.keyboard("{Enter}");
++    await vi.waitFor(() => expect(messages()).toHaveLength(1));
++    const sent = messages()[0];
++    expect(sent?.attachments).toEqual([expect.objectContaining({ type: "image", id: "upload-1" })]);
++    expect(sent?.text).toContain("Describe this image");
++    if (before) expect(sent?.text).not.toContain(before);
++    if (after) expect(sent?.text).toContain(after);
++    else expect(sent?.text).not.toContain("<sigma_context>");
++  },
++);
 +
  it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
    const thread = threadWithHistory("rejected-send", 1);
@@ -515,7 +515,7 @@ diff --git a/apps/web/src/components/chat/chatViewSend.test.ts b/apps/web/src/co
 new file mode 100644
 --- /dev/null
 +++ b/apps/web/src/components/chat/chatViewSend.test.ts
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,60 @@
 +import { type ThreadId } from "@t3tools/contracts";
 +import { DispatchRejectedBeforeRpcError } from "@t3tools/client-runtime/errors";
 +import * as Cause from "effect/Cause";
@@ -531,7 +531,9 @@ new file mode 100644
 +  const start = vi
 +    .fn<Parameters<typeof startFanoutThread>[0]["start"]>()
 +    .mockResolvedValueOnce(
-+      AsyncResult.failure(Cause.die(new DispatchRejectedBeforeRpcError("Team setup changed."))),
++      AsyncResult.failure(
++        Cause.die(new DispatchRejectedBeforeRpcError({ message: "Team setup changed." })),
++      ),
 +    )
 +    .mockResolvedValueOnce(AsyncResult.success(undefined));
 +  const target = {
@@ -577,7 +579,7 @@ new file mode 100644
 diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/components/chat/chatViewSend.ts
 --- a/apps/web/src/components/chat/chatViewSend.ts
 +++ b/apps/web/src/components/chat/chatViewSend.ts
-@@ -7,6 +7,7 @@
+@@ -7,10 +7,12 @@ import {
    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
  } from "@t3tools/contracts";
  import {
@@ -585,13 +587,27 @@ diff --git a/apps/web/src/components/chat/chatViewSend.ts b/apps/web/src/compone
    wasBootstrapThreadDeleted,
    wasBootstrapThreadNotCreated,
  } from "@t3tools/client-runtime/errors";
-@@ -116,7 +117,11 @@ export async function startFanoutThread(input: {
+ import { Atom } from "effect/reactivity";
++import * as Schema from "effect/Schema";
+ import { msg, plural, part } from "gt-react";
+ import {
+   squashAtomCommandFailure,
+@@ -64,6 +66,8 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
+ import type { ReviewCommentContext } from "../../reviewCommentContext";
+ import { formatInlineContextReference } from "../../lib/composerContextReferences";
+ 
++const isDispatchRejectedBeforeRpcError = Schema.is(DispatchRejectedBeforeRpcError);
++
+ // Kept per route so a send in flight, and the multiple-model selections, survive
+ // ChatView remounting while the user navigates.
+ export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
+@@ -116,7 +120,11 @@ export async function startFanoutThread(input: {
      const result = await input.start(targetThreadId);
      if (result._tag === "Failure") {
        const error = squashAtomCommandFailure(result);
 -      if (wasBootstrapThreadDeleted(error) || wasBootstrapThreadNotCreated(error)) {
 +      if (
-+        error instanceof DispatchRejectedBeforeRpcError ||
++        isDispatchRejectedBeforeRpcError(error) ||
 +        wasBootstrapThreadDeleted(error) ||
 +        wasBootstrapThreadNotCreated(error)
 +      ) {
@@ -1415,12 +1431,15 @@ index dd666e58905de41960fb3ee9107812ed2865ae55..8dd2f1f25d653bd04e9b7b2fe39f6426
 diff --git a/packages/client-runtime/src/errors/orchestration.ts b/packages/client-runtime/src/errors/orchestration.ts
 --- a/packages/client-runtime/src/errors/orchestration.ts
 +++ b/packages/client-runtime/src/errors/orchestration.ts
-@@ -7,6 +7,9 @@ import * as Schema from "effect/Schema";
+@@ -7,6 +7,12 @@ import * as Schema from "effect/Schema";
  const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
  const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
  
 +/** A local validation guard rejected the command before the first RPC. */
-+export class DispatchRejectedBeforeRpcError extends Error {}
++export class DispatchRejectedBeforeRpcError extends Schema.TaggedError<DispatchRejectedBeforeRpcError>()(
++  "DispatchRejectedBeforeRpcError",
++  { message: Schema.String },
++) {}
 +
  export function wasBootstrapThreadDeleted(error: unknown): boolean {
    return (
@@ -1576,7 +1595,7 @@ diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime
 +          const error = readDispatchError();
 +          return error === null
 +            ? method(input)
-+            : Effect.die(new DispatchRejectedBeforeRpcError(error));
++            : Effect.die(new DispatchRejectedBeforeRpcError({ message: error }));
 +        })
 +      : method(input);
 +    return yield* send.pipe(Effect.ensuring(completeObservation));

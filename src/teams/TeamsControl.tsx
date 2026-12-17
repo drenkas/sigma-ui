@@ -20,6 +20,9 @@ import {
   ListChecksIcon,
   CheckIcon,
   SearchIcon,
+  FileTextIcon,
+  DraftingCompassIcon,
+  RouteIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -48,6 +51,8 @@ import { Textarea } from "../../ui/textarea";
 import { Toggle, ToggleGroup } from "../../ui/toggle-group";
 import { selectActiveCapsule } from "../capsules/capsuleFormat";
 import { useProjectCapsules } from "../capsules/capsules";
+import { SDD_ROLE_IDS, type SddRoleId } from "../sdd/profile";
+import { OrchestrationModeControl, SddSettingsControl } from "../sdd/SddControls";
 import { useWorkspaceTeam } from "../workspace/workspaceContext";
 import {
   createTeamProfile,
@@ -57,20 +62,32 @@ import {
   profileIsActive,
   reasoningDescriptor,
   resolveActiveProfileId,
+  resolveThreadMode,
+  resolveThreadProfileId,
   TEAM_ROLE_IDS,
   type TeamMember,
+  type TeamMode,
   type TeamProfile,
   type TeamRole,
-  type TeamRoleId,
+  type TeamsStore,
   TeamsStoreSchema,
   teamsStorageKey,
   withActiveProfile,
+  withChosenThreadMode,
+  withMode,
   withoutProfile,
+  withoutThreadMode,
+  withoutThreadOverrides,
   withProfile,
   withRole,
+  withSwitchedProfile,
+  withThreadMode,
 } from "./teams";
 
-const ROLE_ICONS = {
+const ROLE_ICONS: Record<SddRoleId, typeof SearchIcon> = {
+  analyst: FileTextIcon,
+  architect: DraftingCompassIcon,
+  planner: RouteIcon,
   research: SearchIcon,
   workers: CodeXmlIcon,
   review: ScanEyeIcon,
@@ -78,6 +95,9 @@ const ROLE_ICONS = {
   qa: ListChecksIcon,
 };
 const ROLE_LABELS = {
+  analyst: msg({ context: "SDD role that writes the requirements" })`Analyst`,
+  architect: msg({ context: "SDD role that writes the design" })`Architect`,
+  planner: msg({ context: "SDD role that writes the task plan" })`Planner`,
   research: msg({ context: "team role that searches files and the web, read-only" })`Research`,
   workers: msg({ context: "team role that implements the work" })`Workers`,
   review: msg({ context: "team role that reviews the work" })`Review`,
@@ -140,24 +160,62 @@ export function TeamsControl(props: {
     EMPTY_TEAMS_STORE,
     TeamsStoreSchema,
   );
-  const [roleId, setRoleId] = useState<TeamRoleId>("workers");
+  const [roleId, setRoleId] = useState<SddRoleId>("workers");
   const [renaming, setRenaming] = useState(false);
-  // The preset shown while the team is off; an active team always shows its own preset.
-  const [browsedId, setBrowsedId] = useState<string | null>(null);
+  // A preset browsed while orchestration is off, tied to its chat so it never shows in another.
+  const [browsed, setBrowsed] = useState<{ threadId: ThreadId; id: string } | null>(null);
   const project = useProjectCapsules(props.environmentId, props.projectId);
   const capsule = project && selectActiveCapsule(project.capsules, props.threadId, props.groupId);
   const teamId = useWorkspaceTeam(props.environmentId, props.projectId) ?? capsule?.teamId;
   const capsuleTeam = store.profiles.find((candidate) => candidate.id === teamId);
-  const activeId = resolveActiveProfileId(store, props.projectId, props.threadId, teamId);
-  const profile =
-    store.profiles.find((candidate) => candidate.id === (activeId ?? browsedId)) ??
-    store.profiles[0] ??
-    null;
-  const on = activeId !== null;
+  const { threadId } = props;
+  const findProfile = (id: string | null | undefined) =>
+    id ? (store.profiles.find((candidate) => candidate.id === id) ?? null) : null;
+
+  // The preset this chat selected or inherits, kept while it is off, and the mode it runs in.
+  const threadProfile = findProfile(
+    resolveThreadProfileId(store, props.projectId, threadId, teamId),
+  );
+  const mode = resolveThreadMode(store, threadId, threadProfile);
+  const on = mode !== "off";
+  const override = store.threadOverrides.find((entry) => entry.threadId === threadId);
+  const localChoice = Object.hasOwn(store.threads, threadId) || override !== undefined;
+  // Off, the panel shows what turning it on would use: a browsed preset, the remembered one,
+  // what the capsule or project would give, or else the first preset.
+  const profile = on
+    ? threadProfile
+    : (findProfile(browsed?.threadId === threadId ? browsed.id : null) ??
+      threadProfile ??
+      findProfile(
+        resolveThreadProfileId(
+          withoutThreadOverrides(store, threadId),
+          props.projectId,
+          threadId,
+          teamId,
+        ),
+      ) ??
+      store.profiles[0] ??
+      null);
+  // The mode the panel edits: the chat's own, or the one it would resume with when off.
+  const shownMode: TeamMode = on ? mode : (override?.mode ?? profile?.mode ?? "team");
+  const sdd = shownMode === "sdd";
   const providers = delegatableProviders(props.providers);
 
-  const activate = (profileId: string | null) =>
-    setStore((current) => withActiveProfile(current, props.threadId, profileId));
+  const browse = (id: string | null) => setBrowsed(id ? { threadId, id } : null);
+
+  /** Turns the chat on with `target`, keeping its inheritance and its own mode where possible. */
+  const enable = (current: TeamsStore, target: string): TeamsStore => {
+    const ownMode = current.threadOverrides.find((entry) => entry.threadId === threadId)?.mode;
+    const release = (base: TeamsStore) =>
+      ownMode ? withThreadMode(base, threadId, ownMode) : withoutThreadMode(base, threadId);
+    const candidates = [release(current), release(withoutThreadOverrides(current, threadId))];
+    return (
+      candidates.find(
+        (candidate) =>
+          resolveActiveProfileId(candidate, props.projectId, threadId, teamId) === target,
+      ) ?? withActiveProfile(current, threadId, target)
+    );
+  };
 
   const addProfile = () => {
     const next = createTeamProfile({
@@ -165,22 +223,24 @@ export function TeamsControl(props: {
       name: gt`Team ${{ count: store.profiles.length + 1 }}`,
       firstWorker: leadMember(props.providers, props.lead),
     });
+    // A running chat moves to the new preset in the mode it already runs in.
     setStore((current) => {
       const withNext = withProfile(current, next);
-      return on ? withActiveProfile(withNext, props.threadId, next.id) : withNext;
+      return on ? withSwitchedProfile(withNext, threadId, next, shownMode) : withNext;
     });
-    setBrowsedId(next.id);
+    browse(on ? null : next.id);
     setRenaming(true);
   };
 
-  const toggleTeam = (enabled: boolean) => {
+  const toggleOrchestration = (enabled: boolean) => {
+    browse(null);
     if (!enabled) {
-      if (profile) setBrowsedId(profile.id);
-      activate(null);
+      setStore((current) => withThreadMode(current, threadId, "off"));
       return;
     }
     if (profile) {
-      activate(profile.id);
+      const target = profile.id;
+      setStore((current) => enable(current, target));
       return;
     }
     const next = createTeamProfile({
@@ -188,12 +248,20 @@ export function TeamsControl(props: {
       name: gt`Team ${{ count: 1 }}`,
       firstWorker: leadMember(props.providers, props.lead),
     });
-    setStore((current) => withActiveProfile(withProfile(current, next), props.threadId, next.id));
+    setStore((current) => withActiveProfile(withProfile(current, next), threadId, next.id));
   };
 
   const pickProfile = (profileId: string) => {
-    setBrowsedId(profileId);
-    if (on) activate(profileId);
+    const target = findProfile(profileId);
+    if (!on) browse(profileId);
+    else if (target)
+      setStore((current) => withSwitchedProfile(current, threadId, target, shownMode));
+  };
+
+  // Mode belongs to this chat and stays across presets until "Use capsule team" resets it. While
+  // off the pick is kept for later without turning the chat on.
+  const changeMode = (next: TeamMode) => {
+    setStore((current) => withChosenThreadMode(current, threadId, next));
   };
 
   const deleteProfile = async (target: TeamProfile) => {
@@ -205,7 +273,7 @@ export function TeamsControl(props: {
     )
       return;
     setStore((current) => withoutProfile(current, target.id));
-    setBrowsedId(null);
+    browse(null);
     setRenaming(false);
   };
 
@@ -221,13 +289,17 @@ export function TeamsControl(props: {
         render={
           <ComposerControl
             aria-label={
-              on && profile ? gt`Team: ${{ name: profile.name }}` : gt`Team delegation off`
+              on && profile
+                ? sdd
+                  ? gt`SDD: ${{ name: profile.name }}`
+                  : gt`Team: ${{ name: profile.name }}`
+                : gt`Team delegation off`
             }
             aria-pressed={on}
           />
         }
       >
-        <ComposerControlIcon icon={NetworkIcon} />
+        <ComposerControlIcon icon={on && sdd ? FileTextIcon : NetworkIcon} />
         {on && profile ? (
           <span data-composer-control-label className="hidden max-w-24 truncate sm:inline">
             {profile.name}
@@ -241,143 +313,170 @@ export function TeamsControl(props: {
         padding="compact"
         {...composerFloatingLayerProps}
       >
-        <div className="flex max-h-[min(72dvh,calc(var(--available-height)-1.5rem))] flex-col gap-3 overflow-y-auto py-1">
-          <div className="flex items-center gap-2 border-b pb-2.5">
+        {/* The header stays put and the rest scrolls, so the switch stays reachable in long panels. */}
+        <div className="flex max-h-[min(72dvh,calc(var(--available-height)-1.5rem))] flex-col py-1">
+          <div className="flex shrink-0 items-center gap-2 border-b pb-2.5">
             <NetworkIcon aria-hidden="true" className="size-4 text-muted-foreground" />
             <span className="font-medium text-sm">
               <T>Orchestration</T>
             </span>
             <span className="ms-auto text-muted-foreground text-xs">
-              {on ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`}
+              {on
+                ? gt({ context: "orchestration state of the current chat" })`On in this chat`
+                : gt({ context: "orchestration state of the current chat" })`Off in this chat`}
             </span>
             <Switch
               size="sm"
               checked={on}
-              onCheckedChange={toggleTeam}
+              onCheckedChange={toggleOrchestration}
               aria-label={gt`Use a team for this thread`}
             />
           </div>
 
-          <div className="flex items-center gap-1.5">
-            {profile ? (
-              <>
-                <div className="min-w-0 flex-1">
-                  {renaming ? (
-                    <Input
-                      autoFocus
-                      size="compact"
-                      maxLength={60}
-                      value={profile.name}
-                      aria-label={gt`Preset name`}
-                      onChange={(event) => updateProfile({ ...profile, name: event.target.value })}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setRenaming(false);
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pt-3">
+            <div className="flex items-center gap-1.5">
+              {profile ? (
+                <>
+                  <div className="min-w-0 flex-1">
+                    {renaming ? (
+                      <Input
+                        autoFocus
+                        size="compact"
+                        maxLength={60}
+                        value={profile.name}
+                        aria-label={gt`Preset name`}
+                        onChange={(event) =>
+                          updateProfile({ ...profile, name: event.target.value })
                         }
-                      }}
-                    />
-                  ) : (
-                    <Select
-                      value={profile.id}
-                      onValueChange={(value) => {
-                        if (typeof value === "string") pickProfile(value);
-                      }}
-                    >
-                      <SelectTrigger size="xs" aria-label={gt`Team preset`}>
-                        <SelectValue>{profile.name}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
-                        {store.profiles.map((candidate) => (
-                          <SelectItem key={candidate.id} hideIndicator value={candidate.id}>
-                            {candidate.name}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  )}
-                </div>
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={renaming ? gt`Finish renaming` : gt`Rename preset`}
-                  onClick={() => setRenaming(!renaming)}
-                >
-                  {renaming ? <CheckIcon /> : <PencilIcon />}
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost-destructive"
-                  aria-label={gt`Delete preset ${{ name: profile.name }}`}
-                  onClick={() => void deleteProfile(profile)}
-                >
-                  <Trash2Icon />
-                </Button>
-              </>
-            ) : (
-              <span className="flex-1 text-muted-foreground text-xs">
-                <T>No presets yet.</T>
-              </span>
-            )}
-            <Button size="xs" variant="outline" onClick={addProfile}>
-              <PlusIcon />
-              <T>New preset</T>
-            </Button>
-          </div>
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setRenaming(false);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <Select
+                        value={profile.id}
+                        onValueChange={(value) => {
+                          if (typeof value === "string") pickProfile(value);
+                        }}
+                      >
+                        <SelectTrigger size="xs" aria-label={gt`Switch preset`}>
+                          <SelectValue>{profile.name}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
+                          {store.profiles.map((candidate) => (
+                            <SelectItem key={candidate.id} hideIndicator value={candidate.id}>
+                              {candidate.name}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    )}
+                  </div>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={renaming ? gt`Finish renaming` : gt`Rename preset`}
+                    onClick={() => setRenaming(!renaming)}
+                  >
+                    {renaming ? <CheckIcon /> : <PencilIcon />}
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-destructive"
+                    aria-label={gt`Delete preset ${{ name: profile.name }}`}
+                    onClick={() => void deleteProfile(profile)}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </>
+              ) : (
+                <span className="flex-1 text-muted-foreground text-xs">
+                  <T>No presets yet.</T>
+                </span>
+              )}
+              <Button size="xs" variant="outline" onClick={addProfile}>
+                <PlusIcon />
+                <T>New preset</T>
+              </Button>
+            </div>
 
-          {capsuleTeam &&
-          Object.hasOwn(store.threads, props.threadId) &&
-          activeId !== capsuleTeam.id ? (
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                setStore((current) => {
-                  const { [props.threadId]: _override, ...threads } = current.threads;
-                  return { ...current, threads };
-                })
-              }
-            >{gt`Use capsule team · ${{ name: capsuleTeam.name }}`}</Button>
-          ) : null}
-          {profile ? (
-            <TeamProfileEditor
-              profile={profile}
-              providers={providers}
-              allProviders={props.providers}
-              lead={props.lead}
-              roleId={roleId}
-              onRoleIdChange={setRoleId}
-              onChange={updateProfile}
-            />
-          ) : null}
-
-          {profile && props.projectId ? (
-            <label className="flex items-center justify-between gap-2 border-t pt-2 text-xs">
-              <T>Default team for this project</T>
-              <Switch
-                size="sm"
-                checked={store.projects[props.projectId] === profile.id}
-                onCheckedChange={(checked) => {
-                  const projectId = props.projectId;
-                  if (projectId)
-                    setStore((current) => ({
-                      ...current,
-                      projects: { ...current.projects, [projectId]: checked ? profile.id : null },
-                    }));
+            {capsuleTeam &&
+            localChoice &&
+            !(on && threadProfile?.id === capsuleTeam.id && override?.mode === undefined) ? (
+              // Drops this chat's own preset, mode and Off, so it follows the capsule again.
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  browse(null);
+                  setStore((current) => withoutThreadOverrides(current, threadId));
                 }}
+              >{gt`Use capsule team · ${{ name: capsuleTeam.name }}`}</Button>
+            ) : null}
+            {profile ? (
+              <OrchestrationModeControl
+                mode={shownMode}
+                presetDefault={profile.mode}
+                onChange={changeMode}
               />
-            </label>
-          ) : null}
-          <p className="text-muted-foreground text-xs">
-            {on && profile && !profileIsActive(profile) ? (
-              <T>Enable a role with a model to start delegating.</T>
-            ) : on ? (
-              <T>The lead receives the team setup when it changes.</T>
-            ) : (
-              <T>Off: messages are sent without team instructions.</T>
-            )}
-          </p>
+            ) : null}
+            {profile ? (
+              <p className="border-t pt-2 text-muted-foreground text-xs">
+                <T>Roles, models and settings below are shared by every chat using this preset.</T>
+              </p>
+            ) : null}
+            {profile && sdd ? (
+              <SddSettingsControl
+                settings={profile.sdd}
+                onChange={(settings) => updateProfile({ ...profile, sdd: settings })}
+              />
+            ) : null}
+            {profile ? (
+              <TeamProfileEditor
+                profile={profile}
+                mode={shownMode}
+                providers={providers}
+                allProviders={props.providers}
+                lead={props.lead}
+                roleId={roleId}
+                onRoleIdChange={setRoleId}
+                onChange={updateProfile}
+              />
+            ) : null}
+
+            {profile && props.projectId ? (
+              <label className="flex items-center justify-between gap-2 border-t pt-2 text-xs">
+                <T>Default preset for this project</T>
+                <Switch
+                  size="sm"
+                  checked={store.projects[props.projectId] === profile.id}
+                  onCheckedChange={(checked) => {
+                    const projectId = props.projectId;
+                    if (projectId)
+                      setStore((current) => ({
+                        ...current,
+                        projects: { ...current.projects, [projectId]: checked ? profile.id : null },
+                      }));
+                  }}
+                />
+              </label>
+            ) : null}
+            <p className="text-muted-foreground text-xs">
+              {on && sdd ? (
+                <T>The lead receives the SDD setup with every message.</T>
+              ) : on && profile && !profileIsActive(withMode(profile, "team")) ? (
+                <T>Enable a role with a model to start delegating.</T>
+              ) : on ? (
+                <T>The lead receives the team setup when it changes.</T>
+              ) : (
+                <T>Off: messages are sent without team or SDD instructions.</T>
+              )}
+            </p>
+          </div>
         </div>
       </PopoverPopup>
     </Popover>
@@ -386,16 +485,23 @@ export function TeamsControl(props: {
 
 function TeamProfileEditor(props: {
   profile: TeamProfile;
+  /** The chat's mode, which may differ from the preset's saved default. */
+  mode: TeamMode;
   providers: ReadonlyArray<ServerProvider>;
   allProviders: ReadonlyArray<ServerProvider>;
   lead: ModelSelection | null;
-  roleId: TeamRoleId;
-  onRoleIdChange: (roleId: TeamRoleId) => void;
+  roleId: SddRoleId;
+  onRoleIdChange: (roleId: SddRoleId) => void;
   onChange: (profile: TeamProfile) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { profile, roleId } = props;
+  const { profile } = props;
+  const sdd = props.mode === "sdd";
+  // SDD shows all eight roles in two rows of four; a Team keeps its five. A role picked in the
+  // other mode falls back to Workers, which both have.
+  const roleIds: ReadonlyArray<SddRoleId> = sdd ? SDD_ROLE_IDS : TEAM_ROLE_IDS;
+  const roleId = roleIds.includes(props.roleId) ? props.roleId : "workers";
   const role = profile.roles[roleId];
   const roleLabel = messages(ROLE_LABELS[roleId]);
   const updateRole = (next: TeamRole) => props.onChange(withRole(profile, roleId, next));
@@ -419,10 +525,10 @@ function TeamProfileEditor(props: {
     <div className="flex flex-col gap-3">
       <div
         role="group"
-        aria-label={gt`Team roles`}
-        className="grid grid-cols-5 gap-1 rounded-xl bg-muted/60 p-1"
+        aria-label={sdd ? gt`SDD roles` : gt`Team roles`}
+        className={`grid gap-1 rounded-xl bg-muted/60 p-1 ${sdd ? "grid-cols-4" : "grid-cols-5"}`}
       >
-        {TEAM_ROLE_IDS.map((id) => {
+        {roleIds.map((id) => {
           const active = profile.roles[id].enabled && profile.roles[id].members.length > 0;
           const Icon = ROLE_ICONS[id];
           return (
@@ -454,6 +560,14 @@ function TeamProfileEditor(props: {
             onCheckedChange={(enabled) => updateRole({ ...role, enabled })}
           />
         </label>
+        {sdd && !(role.enabled && role.members.length > 0) ? (
+          <p className="text-muted-foreground text-xs">
+            <T>
+              Without a model, a fresh delegate with no model preference does this role, marked as
+              degraded.
+            </T>
+          </p>
+        ) : null}
 
         <div
           className={role.enabled ? "flex flex-col gap-1.5" : "flex flex-col gap-1.5 opacity-64"}
@@ -514,7 +628,11 @@ function LeadRow(props: { providers: ReadonlyArray<ServerProvider>; lead: ModelS
   const found = props.lead
     ? findProviderModel(props.providers, props.lead.instanceId, props.lead.model)
     : null;
-  const effort = getProviderOptionCurrentLabel(reasoningDescriptor(found?.model), props.lead);
+  // The composer's chosen effort, not the provider default.
+  const effort = getProviderOptionCurrentLabel(
+    reasoningDescriptor(found?.model, props.lead?.options),
+    props.lead,
+  );
   return (
     <div className="flex items-center gap-2 text-xs">
       <span className="text-muted-foreground">
