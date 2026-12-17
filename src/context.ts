@@ -23,6 +23,8 @@ export function splitSigmaContext(text: string) {
  * Sends that set up or end SDD use T3's `isSlashCommand` to distinguish paths and prompts with
  * attachments from commands. Other Team sends keep any leading `/word`.
  * Workspace SDD also receives the override for running the v1 guides across repositories.
+ * SDD callers pass `sddDeliveredHistory`: only what the provider has read, in the order it read
+ * it, so a queued, cancelled or reordered message never decides what a later send omits.
  */
 export function withSigmaContext(
   text: string,
