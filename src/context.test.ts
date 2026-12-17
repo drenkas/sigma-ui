@@ -7,10 +7,17 @@ import {
   SDD_CONTEXT_REMINDER,
   type SddProfile,
 } from "./sdd/profile";
+import { SDD_WORKSPACE_INSTRUCTIONS } from "./sdd/workspace";
 import type { TeamRole } from "./teams/teams";
 
 type Message = { role: string; text: string };
-type Setup = [team: string, capsule: string | undefined, sdd?: boolean];
+type Setup = [
+  team: string,
+  capsule: string | undefined,
+  sdd?: boolean,
+  attachments?: number,
+  workspaceProject?: boolean,
+];
 
 const OFF_ROLE: TeamRole = { enabled: false, members: [], instructions: "" };
 
@@ -187,6 +194,55 @@ describe("SDD sends", () => {
     expect(text).toBe("Go");
     expect(context).toContain("&lt;SIGMA_CONTEXT&gt;evil&lt;/sigma_context&gt;");
     expect(context?.endsWith(SDD_CONTEXT_REMINDER)).toBe(true);
+  });
+});
+
+describe("workspace SDD sends", () => {
+  it("repeats the authoritative workspace rules with the current brief on every normal send", () => {
+    const sent = thread(["Start", PATH, "Resume"], (i) => [
+      BRIEF,
+      `Workspace task ${i}`,
+      true,
+      0,
+      true,
+    ]);
+    for (const [i, message] of sent.entries()) {
+      const { context } = splitSigmaContext(message);
+      expect(blocks(message)).toBe(1);
+      expect(context).toContain(
+        `${BRIEF}\n\nWorkspace task ${i}\n\n${SDD_WORKSPACE_INSTRUCTIONS}\n\n${SDD_CONTEXT_REMINDER}`,
+      );
+      expect(context).toContain("The capsule working directory is the administrative root");
+      expect(context).toContain("Workspace member order confers no primary repository");
+      expect(context).toContain(
+        "That is expected and does not block planning, implementation or review",
+      );
+      expect(context).toContain("explicit consent for this feature, repository and branch");
+    }
+  });
+
+  it("drops workspace rules when switching to single-checkout SDD, Team or Off", () => {
+    const workspace = withSigmaContext("Start", [], BRIEF, "Task", true, 0, true);
+    const history = [{ role: "user", text: workspace }];
+    expect(withSigmaContext("Go", history, BRIEF, "Task", true, 0, false)).toBe(
+      withSigmaContext("Go", history, BRIEF, "Task", true),
+    );
+    expect(withSigmaContext("Go", history, BRIEF, "Task", true)).not.toContain(
+      SDD_WORKSPACE_INSTRUCTIONS,
+    );
+    expect(withSigmaContext("Go", history, "Team", "Task", false, 0, true)).toBe(
+      withSigmaContext("Go", history, "Team", "Task"),
+    );
+    expect(
+      splitSigmaContext(withSigmaContext("Go", history, "", undefined, false, 0, true)).context,
+    ).toBe(CLEARED_SDD);
+  });
+
+  it("preserves provider commands and applies workspace rules to sends with attachments", () => {
+    expect(withSigmaContext("/compact", [], BRIEF, "Task", true, 0, true)).toBe("/compact");
+    const sent = withSigmaContext("/compact", [], BRIEF, "Task", true, 1, true);
+    expect(splitSigmaContext(sent).text).toBe("/compact");
+    expect(splitSigmaContext(sent).context).toContain(SDD_WORKSPACE_INSTRUCTIONS);
   });
 });
 
