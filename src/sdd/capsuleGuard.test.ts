@@ -173,6 +173,25 @@ describe("capsuleTargetChange", () => {
     expect(capsuleTargetChange({ ...TARGET, groupId: null }, TARGET)).toBe("group");
   });
 
+  it("detects live workspace changes even when the capsule root is unchanged", () => {
+    const folders = [
+      { path: "/repo-a", name: "Repository A" },
+      { path: "/repo-b", name: "Repository B" },
+    ];
+    const sent = { ...TARGET, workspaceProject: { title: "Capsule", trackedFolders: folders } };
+    const live = (trackedFolders: typeof folders, title = "Capsule") => ({
+      ...sent,
+      workspaceProject: { title, trackedFolders },
+    });
+    expect(capsuleTargetChange(sent, live(folders.map((folder) => ({ ...folder }))))).toBe("same");
+    expect(capsuleTargetChange(sent, live(folders.slice(1)))).toBe("place");
+    expect(capsuleTargetChange(sent, live(folders.toReversed()))).toBe("place");
+    expect(capsuleTargetChange(sent, live([{ ...folders[0]!, path: "/moved" }, folders[1]!]))).toBe(
+      "place",
+    );
+    expect(capsuleTargetChange(sent, live(folders, "Renamed"))).toBe("place");
+  });
+
   it("accepts an unchanged new draft and rejects changes to its routing or group", () => {
     const draft = {
       ...TARGET,

@@ -4,6 +4,8 @@
  * Pure and import-free at run time, so the composer's patch stays thin.
  */
 
+import type { OrchestrationProjectShell } from "@t3tools/contracts";
+
 import type { SddComposerEdits } from "./send";
 
 /** `readCapsuleContext`'s result, or a task capsule's CAPSULE.md brief; its path (id) is in the brief. */
@@ -57,6 +59,30 @@ export interface CapsuleSendTarget {
   readonly groupId: string | null;
   readonly draftGroupId: string | null;
   readonly draftWorkspaceMode: string | null;
+  readonly workspaceProject?:
+    | Pick<OrchestrationProjectShell, "title" | "trackedFolders">
+    | undefined;
+}
+
+function sameWorkspaceProject(
+  before: CapsuleSendTarget["workspaceProject"],
+  after: CapsuleSendTarget["workspaceProject"],
+): boolean {
+  if (!before || !after) return before === after;
+  const beforeFolders = before.trackedFolders ?? [];
+  const afterFolders = after.trackedFolders ?? [];
+  return (
+    before.title === after.title &&
+    beforeFolders.length === afterFolders.length &&
+    beforeFolders.every((folder, index) => {
+      const live = afterFolders[index]!;
+      return (
+        folder.path === live.path &&
+        folder.name === live.name &&
+        Boolean(folder.discovered) === Boolean(live.discovered)
+      );
+    })
+  );
 }
 
 /** Detail can arrive first. Once a shell has existed, its removal must not revive cached detail. */
@@ -95,7 +121,8 @@ export function capsuleTargetChange(
     sent.projectId !== live.projectId ||
     sent.workspaceRoot !== live.workspaceRoot ||
     sent.worktreePath !== live.worktreePath ||
-    sent.draftWorkspaceMode !== live.draftWorkspaceMode
+    sent.draftWorkspaceMode !== live.draftWorkspaceMode ||
+    !sameWorkspaceProject(sent.workspaceProject, live.workspaceProject)
   ) {
     return "place";
   }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { withSigmaContext } from "../context";
-import { type SddFileRpc, ensureSddProtocol } from "./install";
+import * as install from "./install";
 import { type SddProfile, buildSddBrief, DEFAULT_SDD_SETTINGS } from "./profile";
 import {
   type SddComposerEdits,
@@ -13,6 +13,8 @@ import {
   planSddSend,
   sddSetupUnchanged,
 } from "./send";
+
+type SddFileRpc = install.SddFileRpc;
 
 const OFF = { enabled: false, members: [], instructions: "" };
 const BRIEF = buildSddBrief({
@@ -77,13 +79,16 @@ describe("carriesSddContext", () => {
   });
 
   it("agrees with what withSigmaContext sends", () => {
-    for (const text of ["Build it", "/compact", "Plain\n\ntext", "/src/a.ts needs review"]) {
-      for (const attachments of [0, 1]) {
-        const sddSends = withSigmaContext(text, [], BRIEF, undefined, true, attachments) !== text;
-        expect(
-          carriesSddContext(text, { brief: BRIEF, sdd: true }, undefined, attachments),
-          `${text} with ${attachments} attachments`,
-        ).toBe(sddSends);
+    for (const workspace of [false, true]) {
+      for (const text of ["Build it", "/compact", "Plain\n\ntext", "/src/a.ts needs review"]) {
+        for (const attachments of [0, 1]) {
+          const sddSends =
+            withSigmaContext(text, [], BRIEF, undefined, true, attachments, workspace) !== text;
+          expect(
+            carriesSddContext(text, { brief: BRIEF, sdd: true }, undefined, attachments, workspace),
+            `${text} with ${attachments} attachments`,
+          ).toBe(sddSends);
+        }
       }
     }
   });
@@ -172,9 +177,20 @@ describe("planSddSend", () => {
     expect(plan.kind === "blocked" && plan.error).toMatch(/draft was kept/);
   });
 
-  it("blocks a multi-folder task capsule instead of using its managed root", () => {
-    const plan = planSddSend(input({ workspaceProject: true }));
-    expect(plan.kind === "blocked" && plan.error).toMatch(/several folders/);
+  it("installs a task capsule protocol at the managed capsule root", () => {
+    const workspaceRoot = "/managed/capsules/task";
+    expect(planSddSend(input({ workspaceProject: true, workspaceRoot }))).toEqual({
+      kind: "install",
+      cwd: workspaceRoot,
+    });
+  });
+
+  it("blocks a workspace send whose turn would start outside the capsule root", () => {
+    const workspace = { workspaceProject: true, workspaceRoot: "/managed/capsules/task" };
+    for (const target of [{ worktreePath: "/worktrees/task" }, { worktreeMode: true }]) {
+      const plan = planSddSend(input({ ...workspace, ...target }));
+      expect(plan.kind === "blocked" && plan.error).toMatch(/capsule root/);
+    }
   });
 
   it("blocks a worktree that does not exist yet instead of falling back to the project root", () => {
@@ -290,7 +306,7 @@ function installerOver(rpc: SddFileRpc, calls: { environmentId: string; cwd: str
     files: BUNDLE,
     ensure: (request) => {
       calls.push({ environmentId: request.environmentId, cwd: request.cwd });
-      return ensureSddProtocol({ ...request, rpc });
+      return install.ensureSddProtocol({ ...request, rpc });
     },
   });
 }
@@ -409,7 +425,7 @@ describe("installSddProtocolWatched", () => {
         files: BUNDLE,
         ensure: async (request) => {
           events.push("ensure");
-          const result = await ensureSddProtocol({ ...request, rpc });
+          const result = await install.ensureSddProtocol({ ...request, rpc });
           events.push("ensured");
           return result;
         },
@@ -450,6 +466,56 @@ describe("installSddProtocolWatched", () => {
     expect(outcome).toEqual({ kind: "changed" });
   });
 
+  it("skips the installation when the workspace destination moves during lazy loading", async () => {
+    let writeError: string | null = null;
+    const ensure = vi.fn();
+    const outcome = await installSddProtocolWatched(
+      {
+        environmentId: ENV,
+        cwd: "/managed/capsules/task",
+        watch: watcher([]),
+        changed: () => false,
+        readWriteError: () => writeError,
+      },
+      async () => {
+        await Promise.resolve();
+        writeError = "Workspace changed";
+        return { files: BUNDLE, ensure };
+      },
+    );
+    expect(ensure).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      kind: "failed",
+      error: expect.stringContaining("Workspace changed"),
+    });
+  });
+
+  it("stops workspace writes when the destination moves during installer reads", async () => {
+    let writeError: string | null = null;
+    const writeFile = vi.fn(async () => {});
+    using mockRpc = vi.spyOn(install, "createEnvironmentSddFileRpc").mockReturnValue({
+      readFile: async () => {
+        await Promise.resolve();
+        writeError = "Workspace changed";
+        return { exists: false };
+      },
+      writeFile,
+    });
+    const outcome = await installSddProtocolWatched({
+      environmentId: ENV,
+      cwd: "/managed/capsules/task",
+      watch: watcher([]),
+      changed: () => false,
+      readWriteError: () => writeError,
+    });
+    expect(mockRpc).toHaveBeenCalledWith(ENV);
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      kind: "failed",
+      error: expect.stringContaining("Workspace changed"),
+    });
+  });
+
   it("asks for the setup again only once the install is back", async () => {
     let setup = { brief: BRIEF, sdd: true };
     const before = setup;
@@ -459,7 +525,7 @@ describe("installSddProtocolWatched", () => {
       ensure: async (request) => {
         // Auto-commit is flipped while the install is in flight.
         setup = { brief: BRIEF + "\nautoCommit is OFF", sdd: true };
-        return ensureSddProtocol({ ...request, rpc });
+        return install.ensureSddProtocol({ ...request, rpc });
       },
     });
     const outcome = await installSddProtocolWatched(
