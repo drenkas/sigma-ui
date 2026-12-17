@@ -250,7 +250,9 @@ describe("workspace SDD sends", () => {
     );
     expect(workspace).toContain("Override the commands.md cache and detection scope");
     expect(workspace).toContain(".sdd.json at checkouts.<checkout>.commands");
-    expect(workspace).toContain("Each affected checkout must independently satisfy its required gates");
+    expect(workspace).toContain(
+      "Each affected checkout must independently satisfy its required gates",
+    );
 
     const plain = splitSigmaContext(withSigmaContext("Resume", [], BRIEF, "Task", true)).context;
     expect(plain).not.toContain("Override the discovery guide");
