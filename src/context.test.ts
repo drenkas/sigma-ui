@@ -238,6 +238,25 @@ describe("workspace SDD sends", () => {
     ).toBe(CLEARED_SDD);
   });
 
+  it("overrides discovery freshness and command detection only in workspace SDD", () => {
+    const workspace = splitSigmaContext(
+      withSigmaContext("Resume", [], BRIEF, "Task", true, 0, true),
+    ).context;
+    expect(workspace).toContain("Override the discovery guide and architecture-map template");
+    expect(workspace).toContain("each checkout's reflects_commit");
+    expect(workspace).toContain("compare the current membership and selected checkout set");
+    expect(workspace).toContain(
+      "Verify ancestry and committed, staged, unstaged and untracked changes separately",
+    );
+    expect(workspace).toContain("Override the commands.md cache and detection scope");
+    expect(workspace).toContain(".sdd.json at checkouts.<checkout>.commands");
+    expect(workspace).toContain("Each affected checkout must independently satisfy its required gates");
+
+    const plain = splitSigmaContext(withSigmaContext("Resume", [], BRIEF, "Task", true)).context;
+    expect(plain).not.toContain("Override the discovery guide");
+    expect(plain).not.toContain("Override the commands.md cache");
+  });
+
   it("preserves provider commands and applies workspace rules to sends with attachments", () => {
     expect(withSigmaContext("/compact", [], BRIEF, "Task", true, 0, true)).toBe("/compact");
     const sent = withSigmaContext("/compact", [], BRIEF, "Task", true, 1, true);
