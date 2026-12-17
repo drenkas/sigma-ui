@@ -70,7 +70,17 @@ Keep the build folder in place. T3 remembers it on this device. You can close th
 
 Select a capsule in the sidebar to filter its chats. Use **+** beside the name to start another chat, or the pencil to change the brief, team or folders. Archive the capsule project in T3 when the work is finished.
 
-**Folder access.** T3 tracks the selected folders on the capsule project. Local-mode chats share those working files, so use worktrees for independent edits. The original projects keep their folder lists. Each chat’s permission mode and provider sandbox still apply, and some operations may need approval.
+**Folder access.** T3 tracks the selected folders on the capsule project. Local threads without a worktree share those working files. For independent edits, open a worktree from the original project. Each chat’s permission mode and provider sandbox still apply, and some operations may need approval.
+
+### Run SDD across repositories
+
+1. Open a **Local** thread in the capsule without an attached worktree.
+2. Click the network or document icon beside the model picker. The preset name appears next to the icon when orchestration is on and there’s room. In the **Orchestration** panel, use the switch next to **On in this chat** or **Off in this chat** to turn it on, then choose **Mode → SDD**.
+3. Pick one lead model and send a regular message. For example, “Design payment retries across `payments-api` and `store-ui` as `payment-retry-limit`. Interview me first.” To resume later, send “Resume `payment-retry-limit`” from a Local SDD thread in the same capsule.
+
+On the first send, Sigma installs or verifies `.sigma/sdd/1/` in `$T3_HOME/capsules/<id>`, alongside `CAPSULE.md`. The lead later creates `docs/features/<slug>/.sdd.json` there and uses it to resume from the recorded stage. Feature documents stay in the capsule root.
+
+The feature determines which repositories the lead uses. There is no primary repository, and folder order has no effect. The lead checks each affected checkout separately and verifies behavior across repositories when the feature requires it. With **Auto-commit** on, the lead asks for consent per feature, repository and branch before committing verified task changes. See [SDD mode](#sdd-mode) for the shared preset settings.
 
 ### Move an existing chat into a capsule
 
@@ -93,7 +103,7 @@ In a regular project, open **Task capsules → New task**, save a brief, then op
 
 ### What the agent receives
 
-Expand **Sigma context** on a sent message to see the brief, project roles and team instructions sent to the lead. Sigma includes them on the first regular message and again when they change. When you clear the setup, the next regular message tells the lead to stop using it. Slash commands pass through unchanged.
+Expand **Sigma context** on a sent message to see the brief, project roles and team instructions sent to the lead. Sigma includes them on the first regular message and again when they change. A regular follow-up with an unchanged setup carries no block, judged against messages the provider has already read. A message that queues behind a running turn can be reordered, so it carries its own full Team or SDD instructions instead. A cancelled message never counts as delivered. SDD also resends its block after compaction (see [SDD mode](#sdd-mode)). When you clear the setup, the next regular message tells the lead to stop using it. Slash commands pass through unchanged.
 
 <details>
 <summary>See the exact project context sent with “Review the payment flow”</summary>
@@ -124,13 +134,13 @@ Try sending this as an ordinary chat message in the capsule.
 
 The lead receives the selected models and instructions. With a team on, the lead only plans and orchestrates. It is told not to edit code or search files and the web itself, to delegate that work and ask for short summaries, and to start new chats when a separate line of work needs one. It starts independent tasks in parallel, including several children for one role, reusing a model when there are more parts than models. Children that edit files alongside other children run in their own worktree. Each one commits, merges the lead’s branch into its own, fast-forwards the lead’s branch, then removes its worktree and branch. A worktree starts from the last commit, so commit changes the children need first. Actual delegation depends on the lead’s access to T3’s `delegate_task` tool and the selected providers.
 
-Presets are saved locally per environment. Editing a preset’s roles, members, effort or instructions affects every chat using it on that device. A chat’s explicit choice, including **Off**, takes priority over the capsule team, then **Default preset for this project** (formerly **Default team for this project**). An explicit **Off** overrides those inherited choices for that chat only.
+Presets are saved locally per environment. A chat’s explicit preset or **Off** takes priority over the capsule team, then **Default preset for this project** (formerly **Default team for this project**). Choose **Use capsule team** to clear the chat’s preset, mode and **Off** overrides and follow the capsule team again.
 
 ### SDD mode
 
 **Orchestration → Mode** switches between **Team** and **SDD** (spec-driven development). SDD is a separate mode that uses the same presets and the same model, effort and lead-composer controls.
 
-The **Team**, **SDD** or **Off** choice is local to the chat you are in. Changing the mode never changes another chat or the shared preset. A preset’s stored mode is kept as its default, including **SDD** for a legacy preset saved with it, and a preset with no stored mode defaults to **Team**. That default applies until you choose a mode for a chat, and a choice made in one chat affects only that chat. Choosing **Off** in a chat overrides anything it would inherit. Turning orchestration back on in that chat restores the mode it already had.
+The **Team**, **SDD** or **Off** choice is local to the chat. Each chat starts with its preset’s stored mode, including **SDD** for legacy presets saved with it. Presets with no stored mode default to **Team**. Turning orchestration back on restores the chat’s last mode.
 
 A preset’s roles, members, effort and instructions, and the SDD depth, document language and auto-commit settings, stay shared. Changing them affects every chat that uses the preset.
 
@@ -142,19 +152,19 @@ The lead interviews you, then moves one feature through spec, design, tasks, imp
 | --- | --- |
 | **Depth** | **Quick**, **Standard** (default) or **Full**: how long the interview is and how many stages and reviews run. |
 | **Document language** | English (default) or Ukrainian for the feature documents. Code and identifiers stay English. |
-| **Auto-commit** | On by default. The lead asks once per feature and branch for explicit permission, then commits the documents and each verified task. With it off, nothing is staged or committed. |
+| **Auto-commit** | On by default. In a regular project, the lead asks once per feature and branch for explicit permission, then commits the documents and each verified task. In a capsule, consent applies per affected repository and branch, and feature documents stay local. With it off, nothing is staged or committed. |
 
 - **Gates are model-directed.** The protocol tells the models to run gates and checks between stages. Sigma does not enforce them, so read the results yourself.
+- **Questions use the question tool.** The SDD instructions tell the lead to put every question to you, from the feature choice and interview to approvals, waivers and commit consent, through the provider’s native question tool (Codex `request_user_input_async`, Claude `AskUserQuestion` or an equivalent), one at a time, and to wait for your explicit answer. A cancelled or unanswered prompt is not consent. If no usable tool exists or the call fails, the lead falls back to plain chat. Secrets go through T3’s secret prompt, and permission prompts stay as they are. This is model guidance, not enforced by Sigma, so a model can still ask in chat.
 - **Shipping is separate.** Permission to commit is not permission to push, open a PR, merge or deploy. The lead asks each time.
-- **Scope.** SDD sends from a single lead in a regular message. In a regular project it works in the one existing checkout that chat resolves to. In a [workspace capsule](#capsules) it works in the capsule root, across the tracked repositories, with no primary repository and no dependence on their order. Use a Local thread without an attached worktree to access those repositories. A generated [Team workflow](#workflows) is not available for SDD.
-- **Git and consent follow the repository.** In a capsule, Git operations and the **Auto-commit** permission apply to the repository the lead actually selects for that change, not to the capsule as a whole. The lead asks once per feature and branch in each repository it commits to. Pushes, PRs, merges and deploys stay separate approvals.
-- **Full brief every time.** Every regular message repeats the whole SDD brief and a reminder to re-read the protocol files, so the lead keeps the roles, models and settings after a compacted context. Expand **Sigma context** to see it. This costs the brief’s size on each message.
+- **Scope.** SDD sends from a single lead in a regular message. In a regular project it works in the chat’s existing checkout. See [Run SDD across repositories](#run-sdd-across-repositories) for workspace capsules. Generated [Team workflows](#workflows) are available in Team mode.
+- **The SDD block is sent when needed.** A regular message omits the SDD block when the effective setup and capsule brief match a message the provider has already read. The full block, with a reminder to re-read the protocol files, is sent on the first send, when the effective setup or capsule changes, after a manual compact or a compaction T3 reports, and when the thread has no delivery history to check. A message that queues behind a running turn can be reordered, so it always carries the full block. A cancelled pending message does not count as delivered. Expand **Sigma context** on a message to see whether it carried the block.
 
 #### Protocol files and state
 
-Before a regular SDD message is sent, Sigma installs or verifies the protocol in `.sigma/sdd/1/` in the chat’s checkout. In a workspace capsule that folder is under the capsule root and is not copied into the member repositories. The files are untracked and Sigma never edits `.gitignore`. Do not commit them. Add the folder to your ignore rules if you want it hidden. A verified install writes nothing.
+Before each regular SDD message, Sigma installs or verifies `.sigma/sdd/1/` in the chat’s checkout or capsule root, even when the message omits the SDD block. A verified install writes nothing. Keep the protocol files untracked. Sigma leaves `.gitignore` as is.
 
-Each feature keeps its documents and a lead-owned `.sdd.json` state file in `docs/features/<slug>/`, also under the capsule root for a capsule and not in the member repositories. A new message resumes from the recorded stage. Only the lead edits that file. Each chat’s Team, SDD or Off mode stays independent, including between chats of the same capsule.
+The lead owns `docs/features/<slug>/.sdd.json` and uses it to resume the feature from the recorded stage.
 
 Sigma checks the whole package before it writes anything, and checks again just before it creates each missing file. If an installed file differs from the bundled one, including a file you created or edited in the meantime, Sigma refuses to send and names the file instead of replacing it. T3’s file API has no exclusive create or compare-and-swap, so a change made in the instant between that last check and the write can still be overwritten. A link that points outside the checkout is refused, but a link that stays inside it is followed, so Sigma reads and writes its target.
 
@@ -162,7 +172,7 @@ To recover, copy any change you want to keep elsewhere, then move or delete `.si
 
 #### Example
 
-Switch **Orchestration → Mode** to **SDD**, assign a model to each role you want and keep **Auto-commit** on. Send this as an ordinary message:
+In a regular project, switch **Orchestration → Mode** to **SDD**, assign a model to each role you want and keep **Auto-commit** on. Send this as an ordinary message:
 
 > Add a retry limit to checkout payments. Interview me first.
 
@@ -229,7 +239,8 @@ New T3 releases can change the integration points. If an update fails, restore t
 | A tag is missing or the patch fails | Check the exact release number and [pinned commit](t3-version.json). An incompatible release needs an updated patch. |
 | A team is missing or no agents start | Check this device’s preset, enabled roles, provider availability and delegation tools. Check whether the chat is set to **Off**. |
 | A capsule cannot load | Use **Edit capsule** to recreate a missing `CAPSULE.md`. For a task file, reopen **Task capsules** and choose **Reload**. |
-| An SDD message is refused | A file in `.sigma/sdd/1/` (under the capsule root for a capsule) differs from the bundled one. Keep what you need, move or delete the folder and send again. See [SDD mode](#sdd-mode). |
+| Capsule SDD asks for Local mode | Sigma keeps your draft. Switch to **Local** and send it manually. If the thread already has a worktree, copy the draft into a new Local thread in the same capsule, select SDD and send it there. |
+| SDD reports a changed protocol file | Keep what you need from `.sigma/sdd/1/`, move or delete the folder and send again. See [SDD mode](#sdd-mode). |
 | The graph is missing | Complete a turn and check that **Lineage** is visible in thread details. |
 
 <details>
@@ -244,7 +255,7 @@ npm test
 npm run build -- --keep-source
 ```
 
-The first command runs offline tests of the build tools. The second keeps the upstream checkout for debugging. From the printed **source checkout**, run the browser scenarios with T3’s Replay provider and an isolated T3 home.
+The first command runs offline tests of the build tools. The second prints the path to the retained, patched T3 checkout. Open that checkout and run the commands below from its root to use T3’s Replay provider with an isolated T3 home.
 
 ```sh
 cd scripts

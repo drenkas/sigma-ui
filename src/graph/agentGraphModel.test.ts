@@ -3,7 +3,14 @@ import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildAgentLog, deriveAgentGraph, subagentRole, subagentTask } from "./agentGraphModel";
+import {
+  buildAgentLog,
+  deriveAgentGraph,
+  subagentPromptFetch,
+  subagentRole,
+  subagentTask,
+  withFetchedPrompts,
+} from "./agentGraphModel";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -88,25 +95,76 @@ describe("agent graph", () => {
   });
 
   it("reads a delegated child's role from the line T3 puts before its task", () => {
+    const role = (value: Parameters<typeof subagentRole>[0]) => subagentRole(value)?.role ?? null;
     const prompt = "Act as the review sub-agent for this task.\n\nCheck the diff.";
-    expect(subagentRole({ prompt })).toBe("review");
-    expect(subagentRole({ prompt: "Act as the test sub-agent for this task.\n\nRun it." })).toBe(
-      "test",
-    );
+    expect(subagentRole({ prompt })).toEqual({ role: "review", degraded: false });
+    expect(role({ prompt: "Act as the test sub-agent for this task.\n\nRun it." })).toBe("test");
     expect(subagentTask(prompt)).toBe("Check the diff.");
-    expect(subagentRole({ prompt: "Check the diff." })).toBeNull();
-    expect(subagentRole({ prompt: "Act as the general sub-agent for this task.\n\nX" })).toBeNull();
-    expect(subagentRole({ prompt: "", promptOmitted: true })).toBeNull();
+    expect(role({ prompt: "Check the diff." })).toBeNull();
+    expect(role({ prompt: "Act as the general sub-agent for this task.\n\nX" })).toBeNull();
+    expect(role({ prompt: "", promptOmitted: true })).toBeNull();
     expect(
-      subagentRole({
+      role({
         prompt: "Act as the design sub-agent for this task. Fix the layout…",
         promptOmitted: true,
       }),
     ).toBe("design");
     const inline = "Act as the review sub-agent for this task. Check the diff.";
-    expect(subagentRole({ prompt: inline })).toBeNull();
+    expect(role({ prompt: inline })).toBeNull();
     expect(subagentTask(inline)).toBe(inline);
     expect(subagentRole(null)).toBeNull();
+  });
+
+  it("reads the SDD role the lead names, which the T3 role cannot tell apart", () => {
+    expect(subagentRole({ prompt: "SDD role: architect\n\nWrite the SAD." })).toEqual({
+      role: "architect",
+      degraded: false,
+    });
+    expect(
+      subagentRole({
+        prompt: "Act as the implementation sub-agent for this task.\n\nSDD role: workers\n\nGo.",
+      }),
+    ).toEqual({ role: "implementation", degraded: false });
+    expect(
+      subagentRole({
+        prompt: "SDD role: planner DEGRADED: planner is not configured Plan…",
+        promptOmitted: true,
+      }),
+    ).toEqual({ role: "planner", degraded: true });
+    expect(
+      subagentRole({ prompt: "DEGRADED: analyst is not configured\n\nInterview notes." }),
+    ).toEqual({ role: "analyst", degraded: true });
+  });
+
+  it("fetches only settled delegated tasks whose record lost the role, and puts the prompt back", () => {
+    const base = {
+      id: "node:delegated-task:command%3Amcp%3Aabc",
+      threadId: ThreadId.make("current"),
+      prompt: "",
+      promptOmitted: true as const,
+      updatedAt: at("2026-01-01T00:00:05Z"),
+    };
+    expect(subagentPromptFetch(base as never)).toEqual({
+      threadId: "current",
+      itemId: "turn-item:delegated-task:command%3Amcp%3Aabc",
+      revision: "2026-01-01T00:00:05.000Z",
+    });
+    expect(subagentPromptFetch({ ...base, id: "node:provider:claude:x" } as never)).toBeNull();
+    expect(subagentPromptFetch({ ...base, promptOmitted: undefined } as never)).toBeNull();
+    expect(
+      subagentPromptFetch({
+        ...base,
+        prompt: "Act as the review sub-agent for this task. Check…",
+      } as never),
+    ).toBeNull();
+
+    const full = "Act as the review sub-agent for this task.\n\nCheck the diff.";
+    const [restored] = withFetchedPrompts([base as never], new Map([[base.id, full]]));
+    expect(restored).toMatchObject({ prompt: full });
+    expect(restored).not.toHaveProperty("promptOmitted");
+    expect(subagentRole(restored!)).toEqual({ role: "review", degraded: false });
+    const [untouched] = withFetchedPrompts([base as never], new Map([[base.id, ""]]));
+    expect(untouched).toBe(base);
   });
 
   it("logs each run with its own prompt and reply, newest first", () => {

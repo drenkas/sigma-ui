@@ -66,19 +66,92 @@ const shellStatus = (shell: OrchestrationV2ThreadShell | null) =>
 /**
  * The role delegate_task gave a child. T3 records it only as this first line of the prompt,
  * followed by a blank line; a settled record may carry a one-line preview instead, where the
- * blank line became a space, or no prompt at all, which leaves the role unknown.
+ * blank line became a space, or no prompt at all, which leaves the role unknown until the full
+ * record is fetched (see `subagentPromptFetch`).
  */
 const ROLE_LINE = "Act as the (implementation|research|review|design|test) sub-agent for this task\\.";
 const ROLE_PREFIX = new RegExp(`^${ROLE_LINE}\\n\\n`);
 const ROLE_PREFIX_PREVIEW = new RegExp(`^${ROLE_LINE}(?:\\s|$)`);
 
+/**
+ * SDD roles the T3 role cannot tell apart (Analyst, Architect and Planner all run as "general").
+ * The SDD lead starts each task with `SDD role: <id>`; older degraded tasks only name the role in
+ * their `DEGRADED: <id> is not configured` line.
+ */
+const SDD_ROLE_NAMES = "analyst|architect|planner|research|workers|ui|qa|review";
+const SDD_ROLE_LINE = new RegExp(`^SDD role: (${SDD_ROLE_NAMES})\\b`);
+const SDD_DEGRADED_LINE = new RegExp(`(?:^|\\s)DEGRADED: (${SDD_ROLE_NAMES}) is not configured`);
+
+export type AgentRole =
+  | Exclude<OrchestratorMcpTaskRole, "general">
+  | "analyst"
+  | "architect"
+  | "planner";
+
+const SDD_TO_AGENT_ROLE: Record<string, AgentRole> = {
+  analyst: "analyst",
+  architect: "architect",
+  planner: "planner",
+  research: "research",
+  workers: "implementation",
+  ui: "design",
+  qa: "test",
+  review: "review",
+};
+
+export interface SubagentRoleInfo {
+  readonly role: AgentRole;
+  /** An SDD role that had no usable model and ran as a fresh general delegate. */
+  readonly degraded: boolean;
+}
+
 export function subagentRole(
   subagent: Pick<OrchestrationV2Subagent, "prompt" | "promptOmitted"> | null,
-): Exclude<OrchestratorMcpTaskRole, "general"> | null {
+): SubagentRoleInfo | null {
   if (!subagent) return null;
   const pattern = subagent.promptOmitted === true ? ROLE_PREFIX_PREVIEW : ROLE_PREFIX;
-  const match = pattern.exec(subagent.prompt);
-  return match ? (match[1] as Exclude<OrchestratorMcpTaskRole, "general">) : null;
+  const t3 = pattern.exec(subagent.prompt);
+  const head = (t3 ? subagent.prompt.slice(t3[0].length) : subagent.prompt)
+    .trimStart()
+    .slice(0, 400);
+  const degraded = SDD_DEGRADED_LINE.exec(head);
+  const sdd = SDD_ROLE_LINE.exec(head)?.[1] ?? degraded?.[1];
+  if (sdd !== undefined) return { role: SDD_TO_AGENT_ROLE[sdd]!, degraded: degraded !== null };
+  return t3 ? { role: t3[1] as AgentRole, degraded: false } : null;
+}
+
+const DELEGATED_TASK_NODE = "node:delegated-task:";
+
+/**
+ * Where to fetch the full record of a settled delegate_task child whose prompt the server left
+ * out, so its role can be read: T3 derives its turn item id from the same command id as its node.
+ * Null when the record already shows a role, is still running, or is not a delegated task (a
+ * provider-native subagent never carries a T3 role).
+ */
+export function subagentPromptFetch(
+  subagent: OrchestrationV2Subagent,
+): { readonly threadId: ThreadId; readonly itemId: string; readonly revision: string } | null {
+  if (subagent.promptOmitted !== true || !subagent.id.startsWith(DELEGATED_TASK_NODE)) return null;
+  if (subagentRole(subagent) !== null) return null;
+  return {
+    threadId: subagent.threadId,
+    itemId: `turn-item:delegated-task:${subagent.id.slice(DELEGATED_TASK_NODE.length)}`,
+    revision: DateTime.formatIso(subagent.updatedAt),
+  };
+}
+
+/** The records with any fetched full prompts put back in place of the omitted ones. */
+export function withFetchedPrompts(
+  subagents: ReadonlyArray<OrchestrationV2Subagent>,
+  prompts: ReadonlyMap<string, string>,
+): ReadonlyArray<OrchestrationV2Subagent> {
+  if (prompts.size === 0) return subagents;
+  return subagents.map((agent) => {
+    const prompt = prompts.get(agent.id);
+    if (!prompt || agent.promptOmitted !== true) return agent;
+    const { promptOmitted: _omitted, ...rest } = agent;
+    return { ...rest, prompt };
+  });
 }
 
 /** The task as the lead wrote it, without the role line the server prepends. */
@@ -259,6 +332,7 @@ export type AgentLogEntry =
       readonly at: string;
       readonly status: string;
       readonly title: string | null;
+      readonly role: SubagentRoleInfo | null;
       readonly startedAt: string | null;
       readonly completedAt: string | null;
       readonly childThreadId: ThreadId | null;
@@ -345,6 +419,7 @@ export function buildAgentLog(
       at: DateTime.formatIso(agent.startedAt ?? agent.updatedAt),
       status: agent.status,
       title: agent.title,
+      role: subagentRole(agent),
       startedAt: iso(agent.startedAt),
       completedAt: iso(agent.completedAt),
       childThreadId: agent.childThreadId,

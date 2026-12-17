@@ -18,9 +18,10 @@ export interface SddSendSetup {
 }
 
 /**
- * True when `withSigmaContext` will attach the SDD brief to this text. It asks `withSigmaContext`
- * itself, so provider commands and already-contextual text are excluded by the same rules that
- * decide what is sent, and the two can never disagree.
+ * True when this text is a regular SDD send, which verifies the protocol even if the block is later
+ * omitted as unchanged. It asks `withSigmaContext` with no history, so every send looks like the
+ * first. Provider commands and already-contextual text are excluded by the same rules that decide
+ * what is sent, and the two can never disagree.
  */
 export function carriesSddContext(
   text: string,

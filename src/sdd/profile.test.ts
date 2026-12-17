@@ -72,7 +72,9 @@ describe("SDD constants", () => {
 describe("buildSddBrief", () => {
   it("works with no configured members and marks every role degraded", () => {
     const brief = buildSddBrief(profileWith());
-    expect(brief).toContain('SDD "Spec flow"');
+    expect(brief).toContain(
+      'SDD "Spec flow": you are the lead of a spec-driven development workflow.',
+    );
     expect(brief).toContain(".sigma/sdd/1/core.md");
     expect(brief).toContain("docs/features/<slug>/.sdd.json");
     expect(brief).not.toContain('providerInstanceId":');
@@ -163,13 +165,105 @@ describe("buildSddBrief", () => {
     expect(roleLine(disabled, "analyst")).not.toContain("providerInstanceId");
     expect(roleLine(disabled, "analyst")).not.toContain("Hidden.");
     expect(brief).toContain('role "general" and no target');
-    expect(brief).toContain("DEGRADED: <role> is not configured");
+    expect(brief).toContain('In TARGET, write "DEGRADED: <role> is not configured"');
+  });
+
+  it("overrides the v1 delegate template's role line and preserves its other fields", () => {
+    const brief = buildSddBrief(profileWith());
+    expect(brief).toContain('Start every delegate_task task with the line "SDD role: <role id>"');
+    expect(brief).toContain(
+      'Replace the v1 roles.md brief template\'s opening "ROLE:" line with this line, then a blank line.',
+    );
+    expect(brief).toContain("Keep all remaining template fields.");
+  });
+
+  describe("interactive questions", () => {
+    function questionsSection(brief: string): string {
+      const start = brief.indexOf("Interactive questions");
+      expect(start).toBeGreaterThan(-1);
+      const rest = brief.slice(start);
+      const end = rest.indexOf("\n\n");
+      return end === -1 ? rest : rest.slice(0, end);
+    }
+
+    it("carries the heading exactly once, in every setup", () => {
+      const setups: ReadonlyArray<SddProfile> = [
+        profileWith(),
+        profileWith({ workers: role([member()]) }, { name: "Other" }),
+        profileWith({}, { sdd: { depth: "quick", artifactLanguage: "uk", autoCommit: false } }),
+        profileWith({}, { sdd: { depth: "full", artifactLanguage: "en", autoCommit: true } }),
+      ];
+      for (const setup of setups) {
+        expect(buildSddBrief(setup).split("Interactive questions")).toHaveLength(2);
+      }
+    });
+
+    it("overrides the ask-in-chat wording and batching at every stage and depth", () => {
+      const section = questionsSection(buildSddBrief(profileWith()));
+      expect(section).toMatch(/override/i);
+      expect(section).toContain("ask in chat");
+      expect(section).toContain("question batching at every stage and depth");
+      for (const topic of [
+        "feature choice",
+        "interview",
+        "clarifications",
+        "blockers",
+        "approvals",
+        "waivers",
+        "commit consent",
+      ]) {
+        expect(section).toContain(topic);
+      }
+    });
+
+    it("requires the lead to call a native question tool without duplicating the question in chat", () => {
+      const section = questionsSection(buildSddBrief(profileWith()));
+      expect(section).toContain(
+        "Call the native tool: Codex request_user_input_async or request_user_input, Claude AskUserQuestion, or the equivalent",
+      );
+      expect(section).toContain("Do not repeat the question in chat or call again while pending");
+    });
+
+    it("asks one question at a time with choices and free text where fitting", () => {
+      const section = questionsSection(buildSddBrief(profileWith()));
+      expect(section).toContain("One question at a time");
+      expect(section).toContain("clear choices or free text as appropriate and supported");
+    });
+
+    it("waits for an explicit answer and never treats silence, defaults or cancellation as consent", () => {
+      const section = questionsSection(buildSddBrief(profileWith()));
+      expect(section).toContain("Wait for an explicit answer before dependent work");
+      expect(section).toContain(
+        "Async return alone, silence, defaults and cancellation are never an answer or consent",
+      );
+      expect(section).toContain(
+        "On cancellation do not ask again; wait for the user's next message",
+      );
+    });
+
+    it("falls back to plain chat only without a usable tool or after a real tool failure", () => {
+      const section = questionsSection(buildSddBrief(profileWith()));
+      expect(section).toContain(
+        "Use plain chat only if the question tool is unavailable or the call fails; say why",
+      );
+      expect(section).toContain("Secrets only via request_secret");
+      expect(section).toContain("Honor native permission flows");
+    });
+
+    it("keeps the interview, consent and role boundaries unchanged", () => {
+      const brief = buildSddBrief(profileWith());
+      expect(brief).toContain("You interview the user yourself");
+      expect(brief).toContain("once per feature and branch for explicit permission");
+      expect(brief).toContain("permission to commit is not permission to ship");
+      expect(brief).toContain("You write no production code and no tests");
+      expect(brief).toContain("Start every delegate_task task with the line");
+    });
   });
 
   it("forbids silent model substitution and requires fresh, separate reviewers and QA phases", () => {
     const brief = buildSddBrief(profileWith());
     expect(brief).toContain("do not substitute another model or provider");
-    expect(brief).toContain("always a new fresh reviewer delegate");
+    expect(brief).toContain("Use a fresh reviewer delegate for each review and re-check");
     expect(brief).toContain("QA RED and GREEN are separate");
     expect(brief).toContain("a different fresh workers delegate");
   });
@@ -179,7 +273,9 @@ describe("buildSddBrief", () => {
     expect(brief).toContain("You alone own .sdd.json");
     expect(brief).toContain("Delegates never edit .sdd.json, stage or commit");
     expect(brief).toContain("No parallel edits");
-    expect(brief).toContain("once per feature and branch for explicit permission");
+    expect(brief).toContain(
+      "ask the user once per feature and branch for explicit permission to commit",
+    );
     expect(brief).toContain("commit serially");
     expect(brief).toContain("needs separate, explicit user authorization");
     expect(brief).toContain("permission to commit is not permission to ship");
@@ -190,14 +286,14 @@ describe("buildSddBrief", () => {
       profileWith({}, { sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false } }),
     );
     expect(off).toContain("depth: full");
-    expect(off).toContain("in Ukrainian");
+    expect(off).toContain("write docs/features artifacts in Ukrainian");
     expect(off).toContain("autoCommit is OFF: never stage or commit");
     expect(off).not.toContain("explicit permission to commit");
     const quick = buildSddBrief(
       profileWith({}, { sdd: { ...DEFAULT_SDD_SETTINGS, depth: "quick" } }),
     );
     expect(quick).toContain("depth: quick");
-    expect(quick).toContain("in English");
+    expect(quick).toContain("write docs/features artifacts in English");
     expect(quick).toContain("autoCommit is ON");
   });
 
@@ -239,7 +335,7 @@ describe("buildSddBrief", () => {
   it("makes the setup authoritative and never carries commit permission across a change", () => {
     const brief = buildSddBrief(profileWith());
     expect(brief).toContain("record the change and reassess scope");
-    expect(brief).toContain("never carry old commit permission over a settings change");
+    expect(brief).toContain("A settings change invalidates prior commit permission");
     expect(brief).toContain("never assume it");
     expect(brief).toContain("Record each role's targets in .sdd.json roles as arrays");
     expect(brief).toContain("{providerInstanceId, model, options}");

@@ -18,6 +18,7 @@ import { formatDayAwareTimestamp, formatFullTimestamp } from "../../../timestamp
 import { AgentElapsed } from "../../chat/AgentElapsed";
 import { threadRelationshipStatusLabel } from "../../chat/ThreadRelationshipIcon";
 import { elapsedStatusOf, type AgentLogEntry } from "./agentGraphModel";
+import { agentRoleLabel } from "./agentRoleLabel";
 
 type RequestEntry = Extract<AgentLogEntry, { kind: "request" }>;
 
@@ -125,15 +126,24 @@ export function AgentLogList(props: {
               body = entry.prompt;
               timing = entry;
               break;
-            case "subagent":
+            case "subagent": {
               icon = BotIcon;
-              label = entry.title
-                ? gt`Subagent ${{ title: entry.title }}`
-                : gt({ context: "log entry" })`Subagent`;
+              const role = agentRoleLabel(entry.role, m);
+              label =
+                role && entry.title
+                  ? gt({ context: "log entry, a subagent's role and title" })`${{ role }}: ${{
+                      title: entry.title,
+                    }}`
+                  : role
+                    ? role
+                    : entry.title
+                      ? gt`Subagent ${{ title: entry.title }}`
+                      : gt({ context: "log entry" })`Subagent`;
               body = entry.result;
               timing = entry;
               link = entry.childThreadId;
               break;
+            }
             case "request":
               icon = ShieldQuestionIcon;
               label = requestLabel(entry.requestKind, m);

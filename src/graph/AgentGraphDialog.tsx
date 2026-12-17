@@ -2,7 +2,13 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadRelationshipGraph } from "@t3tools/client-runtime/state/thread-relationships";
-import type { EnvironmentId, ServerProvider, ThreadId } from "@t3tools/contracts";
+import {
+  TurnItemId,
+  type EnvironmentId,
+  type OrchestrationV2Subagent,
+  type ServerProvider,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -14,12 +20,13 @@ import {
   GlobeIcon,
   MessageSquareIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
 import { useClientSettings } from "../../../hooks/useSettings";
 import { useQuietThreadProjection, useThreadStatus } from "../../../state/entities";
+import { useTurnItemDetail } from "../../../state/queries";
 import { formatFullTimestamp } from "../../../timestampFormat";
 import { AgentElapsed } from "../../chat/AgentElapsed";
 import {
@@ -34,30 +41,80 @@ import { AgentLogList } from "./AgentLogList";
 import {
   buildAgentLog,
   deriveAgentGraph,
+  subagentPromptFetch,
   subagentRole,
   subagentTask,
+  withFetchedPrompts,
   type AgentGraphNode,
   type AgentGraphNodeKind,
 } from "./agentGraphModel";
+import { agentRoleLabel } from "./agentRoleLabel";
 
 const FAILED_STATUSES = new Set(["failed", "error"]);
+const NO_SUBAGENTS: ReadonlyArray<OrchestrationV2Subagent> = [];
 const RUNNING_STATUSES = new Set(["running", "starting", "preparing", "waiting", "pending"]);
 
 function roleLabel(node: AgentGraphNode, resolve: MessageResolver) {
-  switch (subagentRole(node.subagent)) {
-    case "implementation":
-      return resolve(msg({ context: "agent graph node, a team role" })`Worker`);
-    case "review":
-      return resolve(msg({ context: "agent graph node, a team role" })`Review`);
-    case "design":
-      return resolve(msg({ context: "agent graph node, a team role" })`UI`);
-    case "test":
-      return resolve(msg({ context: "agent graph node, a team role" })`QA`);
-    case "research":
-      return resolve(msg({ context: "agent graph node, a team role" })`Research`);
-    default:
-      return null;
-  }
+  return agentRoleLabel(subagentRole(node.subagent), resolve);
+}
+
+/**
+ * The server leaves the prompt out of a settled child's record, and with it the only place T3
+ * keeps the child's role. Each probe fetches one such record in full (cached once settled) and
+ * reports its prompt, so the graph and the log can name the role.
+ */
+function SubagentPromptProbe(props: {
+  readonly environmentId: EnvironmentId;
+  readonly subagentId: string;
+  readonly threadId: ThreadId;
+  readonly itemId: string;
+  readonly revision: string;
+  readonly report: (subagentId: string, prompt: string) => void;
+}) {
+  const detail = useTurnItemDetail({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    itemId: TurnItemId.make(props.itemId),
+    revision: props.revision,
+  });
+  const item = detail.data?.item ?? null;
+  const settled = detail.data !== null || detail.error !== null;
+  const { subagentId, report } = props;
+  useEffect(() => {
+    if (!settled) return;
+    // An empty prompt marks the record as tried, so it is not fetched again.
+    report(subagentId, item?.type === "subagent" && item.promptOmitted !== true ? item.prompt : "");
+  }, [settled, item, subagentId, report]);
+  return null;
+}
+
+/** The records with their omitted prompts fetched, and the probes that fetch them. */
+function useSubagentPrompts(
+  environmentId: EnvironmentId,
+  subagents: ReadonlyArray<OrchestrationV2Subagent>,
+) {
+  const [prompts, setPrompts] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const report = useCallback(
+    (id: string, prompt: string) =>
+      setPrompts((old) => (old.has(id) ? old : new Map(old).set(id, prompt))),
+    [],
+  );
+  const probes = subagents.flatMap((agent) => {
+    if (prompts.has(agent.id)) return [];
+    const target = subagentPromptFetch(agent);
+    if (target === null) return [];
+    return [
+      <SubagentPromptProbe
+        key={agent.id}
+        environmentId={environmentId}
+        subagentId={agent.id}
+        {...target}
+        report={report}
+      />,
+    ];
+  });
+  const hydrated = useMemo(() => withFetchedPrompts(subagents, prompts), [subagents, prompts]);
+  return { subagents: hydrated, probes };
 }
 
 function kindLabel(node: AgentGraphNode, resolve: MessageResolver) {
@@ -131,7 +188,17 @@ function AgentGraphContent(props: Parameters<typeof AgentGraphDialog>[0]) {
   const m = useMessages();
   const [nowMs] = useState(() => Date.now());
   const [selectedId, setSelectedId] = useState<string>(props.threadId);
-  const projection = props.projection;
+  const { subagents, probes } = useSubagentPrompts(
+    props.environmentId,
+    props.projection?.subagents ?? NO_SUBAGENTS,
+  );
+  const projection = useMemo(
+    () =>
+      props.projection === null || props.projection.subagents === subagents
+        ? props.projection
+        : { ...props.projection, subagents },
+    [props.projection, subagents],
+  );
   const latestRun = projection?.runs.at(-1);
   const currentTitle =
     projection?.thread.title ?? props.graph.nodes.get(props.threadId)?.thread?.title;
@@ -144,7 +211,7 @@ function AgentGraphContent(props: Parameters<typeof AgentGraphDialog>[0]) {
       model: projection?.thread.modelSelection.model ?? null,
       providerInstanceId: projection?.thread.providerInstanceId ?? null,
     },
-    subagents: projection?.subagents ?? [],
+    subagents,
     titles: props.titles,
     isHidden: props.isHidden,
   });
@@ -185,6 +252,7 @@ function AgentGraphContent(props: Parameters<typeof AgentGraphDialog>[0]) {
 
   return (
     <div className="flex max-h-[min(88dvh,52rem)] min-h-0 flex-col">
+      {probes}
       <DialogHeader>
         <DialogTitle>
           <T>Agent graph</T>
