@@ -127,7 +127,7 @@ test(
       browser.locator("details").filter({ hasText: needle });
 
     await t3.open(original);
-    await screen.getByRole("button", "Capsules", { exact: true }).tap({ timeout: 120_000 });
+    await screen.getByRole("button", "Capsules", { exact: true }).press("Enter");
     await screen.getByRole("button", "New capsule").tap();
     await screen.getByLabel("Capsule name").fill("SDD rollout");
     await screen.getByLabel("Task brief").fill("Ship the SDD checkout spec.");
@@ -146,9 +146,7 @@ test(
     // Orchestration starts off. Turn it on and switch the mode to SDD for this capsule chat.
     await browser.locator("[data-chat-provider-model-picker-label]").first().tap();
     await screen.getByRole("option", /^Multi turn/).tap();
-    await screen
-      .getByLabel(/^(?:Team delegation off|(?:Team|SDD): .+)$/)
-      .tap({ timeout: 120_000 });
+    await screen.getByLabel(/^(?:Team delegation off|(?:Team|SDD): .+)$/).tap({ timeout: 120_000 });
     await screen.getByLabel(/^Use (?:a team|orchestration)\b/).tap();
     const mode = screen.getByRole("group", "Mode");
     await mode.getByRole("button", "SDD").tap();
