@@ -781,7 +781,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
    readonly workspaceMissing?: boolean;
    readonly environmentId: EnvironmentId;
    readonly routeThreadKey: string;
-@@ -1013,6 +1038,181 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1013,6 +1038,190 @@ export function useComposerSend(input: ComposerSendInput) {
        return;
      }
      const threadIdForSend = activeThread.id;
@@ -805,6 +805,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +      groupId: sentGroup?.id ?? null,
 +      draftGroupId: isServerThread ? null : (draftThread?.group?.id ?? null),
 +      draftWorkspaceMode: isServerThread ? null : (draftThread?.envMode ?? null),
++      workspaceProject: workspace ? activeProject : undefined,
 +    };
 +    const readLiveTarget = (): CapsuleSendTarget | null => {
 +      const threadRef = scopeThreadRef(environmentId, threadIdForSend);
@@ -847,6 +848,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +            ?.id ?? null,
 +        draftGroupId: isServerThread ? null : (draft?.group?.id ?? null),
 +        draftWorkspaceMode: draft?.envMode ?? null,
++        workspaceProject: workspace ? project : undefined,
 +      };
 +    };
 +    const readSigmaTargetError = () => {
@@ -874,6 +876,13 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +          return null;
 +      }
 +    };
++    const readLiveWorkspace = async () => {
++      const targetError = readSigmaTargetError();
++      if (targetError !== null) throw new Error(targetError);
++      const project = readProject(scopeProjectRef(environmentId, activeProject.id));
++      if (!project) throw new Error(m(msg("The workspace capsule is no longer available.")));
++      return readWorkspaceContext(environmentId, project);
++    };
 +    const stopIfSigmaTargetChanged = () => {
 +      const error = readSigmaTargetError();
 +      if (error === null) return false;
@@ -894,7 +903,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +        capsuleWait = await waitForCapsuleWatched({
 +          watch: () => watchComposerSendEdits(composerDraftTarget),
 +          wait: async () => {
-+            if (workspace) return await readWorkspaceContext(environmentId, activeProject);
++            if (workspace) return await readLiveWorkspace();
 +            await loadingCapsules;
 +            return undefined;
 +          },
@@ -958,12 +967,12 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +    if (stopIfSigmaTargetChanged()) return;
 +    let latestWorkspaceTask = task;
 +    const refreshSigmaWorkspace = async () => {
-+      latestWorkspaceTask = await readWorkspaceContext(environmentId, activeProject);
++      latestWorkspaceTask = await readLiveWorkspace();
 +    };
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1235,66 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1244,67 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -976,6 +985,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +        capsuleBrief,
 +        team.sdd,
 +        composerAttachmentsSnapshot.length,
++        workspace,
 +      );
 +    const promptWithContext = carriesSigma ? renderSigmaPrompt(setup, capsule?.brief) : sigmaText;
 +    const readSigmaSendError = () => {
@@ -1030,7 +1040,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1055,6 +1315,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1325,7 @@ export function useComposerSend(input: ComposerSendInput) {
        }).finally(() => {
          sendInFlightRef.current = false;
        });
@@ -1038,7 +1048,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
          projectIsGitRepo = false;
        }
-@@ -1129,6 +1390,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1129,6 +1400,7 @@ export function useComposerSend(input: ComposerSendInput) {
          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
        });
        if (layoutApproval.status === "cancelled") return;
@@ -1046,7 +1056,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
        if (layoutApproval.status === "blocked") {
          setThreadError(threadIdForSend, layoutApproval.message);
          return;
-@@ -1172,7 +1434,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1172,7 +1444,7 @@ export function useComposerSend(input: ComposerSendInput) {
        model: ctxSelectedModel,
        models: ctxSelectedProviderModels,
        effort: ctxSelectedPromptEffort,
@@ -1055,7 +1065,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
      });
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1450,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1188,7 +1460,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -1064,7 +1074,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1464,67 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1474,68 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -1091,6 +1101,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +        installed = await installSddProtocolWatched({
 +          environmentId,
 +          cwd: sddSend.cwd,
++          readWriteError: workspace ? readSigmaSendError : undefined,
 +          watch: () => watchComposerSendEdits(composerDraftTarget),
 +          changed: () => {
 +            const draftNow = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
@@ -1132,7 +1143,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
-@@ -1247,11 +1570,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1247,11 +1581,13 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
@@ -1148,7 +1159,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
        );
        setDockedDraftHeroThreadKey((currentThreadKey) =>
          currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1284,11 +1609,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1284,11 +1620,13 @@ export function useComposerSend(input: ComposerSendInput) {
          images: composerAttachmentsSnapshot,
          draftTarget: composerDraftTarget,
        });
@@ -1164,7 +1175,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
          );
          setDockedDraftHeroThreadKey((currentThreadKey) =>
            currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1441,6 +1768,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1441,6 +1779,13 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
@@ -1178,7 +1189,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
      if (sendQueuesBehindSetup) {
        setSetupQueueSendThreadKey(activeThreadKey);
      } else if (isCurrentRouteThread()) {
-@@ -1474,8 +1808,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1474,8 +1819,14 @@ export function useComposerSend(input: ComposerSendInput) {
          targets: multipleTargets,
          sendSnapshot,
          createdAt: messageCreatedAt,
@@ -1194,7 +1205,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
          readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
          buildOutgoingMessageContext,
          isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
-@@ -1548,6 +1888,16 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1548,6 +1899,16 @@ export function useComposerSend(input: ComposerSendInput) {
      );
  
      let failure: AtomCommandResult<unknown, unknown> | null = null;
@@ -1211,7 +1222,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
  
      if (failure === null && isServerThread) {
        const settingsResult = await persistThreadSettingsForNextTurn({
-@@ -1582,11 +1932,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1582,11 +1943,13 @@ export function useComposerSend(input: ComposerSendInput) {
          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
            handleNewThreadInActiveProject)
          : null;
@@ -1225,7 +1236,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
            message: {
              messageId: newMessageId(),
              role: "user",
-@@ -1604,6 +1956,15 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1604,6 +1967,15 @@ export function useComposerSend(input: ComposerSendInput) {
        }
      }
  
@@ -1235,13 +1246,13 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
 +        const fileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
 +        if (fileBlockReason !== null) throw new Error(fileBlockReason);
 +      });
-+      if (refreshed._tag === "Failure") failure = refreshed;
++      if (refreshed._tag === "Failure") failure = sigmaDispatchFailure() ?? refreshed;
 +    }
 +    failure ??= sigmaDispatchFailure();
      let backgroundDraftOpened = false;
      let turnStartSucceeded = false;
      if (failure === null && turnAttachmentsResult._tag === "Success") {
-@@ -1660,6 +2021,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1660,6 +2032,7 @@ export function useComposerSend(input: ComposerSendInput) {
          environmentId,
          input: {
            threadId: threadIdForSend,
@@ -1249,7 +1260,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..9c53212d7119312d7723ae601bd9ade3
            message: {
              messageId: messageIdForSend,
              role: "user",
-@@ -1766,7 +2128,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1766,7 +2139,14 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      if (failure !== null) {

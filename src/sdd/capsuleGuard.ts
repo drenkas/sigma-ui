@@ -57,6 +57,35 @@ export interface CapsuleSendTarget {
   readonly groupId: string | null;
   readonly draftGroupId: string | null;
   readonly draftWorkspaceMode: string | null;
+  readonly workspaceProject?: {
+    readonly title: string;
+    readonly trackedFolders?: readonly {
+      readonly name: string;
+      readonly path: string;
+      readonly discovered?: boolean | undefined;
+    }[] | undefined;
+  } | undefined;
+}
+
+function sameWorkspaceProject(
+  before: CapsuleSendTarget["workspaceProject"],
+  after: CapsuleSendTarget["workspaceProject"],
+): boolean {
+  if (!before || !after) return before === after;
+  const beforeFolders = before.trackedFolders ?? [];
+  const afterFolders = after.trackedFolders ?? [];
+  return (
+    before.title === after.title &&
+    beforeFolders.length === afterFolders.length &&
+    beforeFolders.every((folder, index) => {
+      const live = afterFolders[index]!;
+      return (
+        folder.path === live.path &&
+        folder.name === live.name &&
+        Boolean(folder.discovered) === Boolean(live.discovered)
+      );
+    })
+  );
 }
 
 /** Detail can arrive first. Once a shell has existed, its removal must not revive cached detail. */
@@ -95,7 +124,8 @@ export function capsuleTargetChange(
     sent.projectId !== live.projectId ||
     sent.workspaceRoot !== live.workspaceRoot ||
     sent.worktreePath !== live.worktreePath ||
-    sent.draftWorkspaceMode !== live.draftWorkspaceMode
+    sent.draftWorkspaceMode !== live.draftWorkspaceMode ||
+    !sameWorkspaceProject(sent.workspaceProject, live.workspaceProject)
   ) {
     return "place";
   }

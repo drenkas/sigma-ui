@@ -1,9 +1,10 @@
 /**
  * Settles where a normal SDD send runs and installs the bundled protocol there; neither step throws.
- * The cwd is never guessed: the thread's worktree, else its own project root, else the send is
- * blocked. The installer is imported on first use so apps that never send SDD never load it.
+ * The cwd is the capsule root for workspace sends and the thread's checkout for ordinary sends.
+ * The installer is imported on first use so apps that never send SDD never load it.
  */
 
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -26,11 +27,12 @@ export function carriesSddContext(
   setup: SddSendSetup,
   capsuleBrief: string | undefined,
   attachments = 0,
+  workspace = false,
 ): boolean {
   return (
     setup.sdd &&
     setup.brief !== "" &&
-    withSigmaContext(text, [], setup.brief, capsuleBrief, true, attachments) !== text
+    withSigmaContext(text, [], setup.brief, capsuleBrief, true, attachments, workspace) !== text
   );
 }
 
@@ -75,18 +77,20 @@ function blocked(error: string): SddSendPlan {
 
 export function planSddSend(input: SddSendInput): SddSendPlan {
   if (input.approvalFeedback) return { kind: "none" };
-  if (!carriesSddContext(input.text, input.setup, input.capsuleBrief, input.attachments))
+  if (
+    !carriesSddContext(
+      input.text,
+      input.setup,
+      input.capsuleBrief,
+      input.attachments,
+      input.workspaceProject,
+    )
+  )
     return { kind: "none" };
   if (input.multipleModels)
     return blocked(
       "SDD runs as one lead thread, so it cannot start several models at once. " +
         "Choose a single model or switch orchestration to Team or Off, then send again. " +
-        "Your draft was kept.",
-    );
-  if (input.workspaceProject)
-    return blocked(
-      "SDD needs one project checkout, and this task capsule spans several folders. " +
-        "Open a thread in a single project or switch orchestration to Team or Off. " +
         "Your draft was kept.",
     );
   if (
@@ -105,6 +109,14 @@ export function planSddSend(input: SddSendInput): SddSendPlan {
         "gets its own folder when the first message is sent, so there is nowhere to install it " +
         "yet. Open a thread in a project, then use SDD. Your draft was kept.",
     );
+  if (
+    input.workspaceProject &&
+    (worktree !== "" ? input.worktreePath !== input.workspaceRoot : input.worktreeMode)
+  )
+    return blocked(
+      "Workspace capsule SDD runs from the capsule root. Open a Local thread in this capsule " +
+        "to use SDD. Your draft was kept.",
+    );
   if (input.worktreeMode && worktree === "")
     return blocked(
       "SDD installs its protocol into the folder the thread runs in, and this thread's worktree " +
@@ -112,7 +124,7 @@ export function planSddSend(input: SddSendInput): SddSendPlan {
         "has its worktree, then use SDD. Your draft was kept.",
     );
   // A thread that has a worktree always runs there, whatever the mode picker says.
-  const cwd = worktree !== "" ? input.worktreePath! : input.workspaceRoot;
+  const cwd = input.workspaceProject || worktree === "" ? input.workspaceRoot : input.worktreePath!;
   if (cwd.trim() === "")
     return blocked(
       "This thread has no checkout folder, so the SDD protocol cannot be installed. " +
@@ -127,13 +139,30 @@ export interface SddInstaller {
     readonly environmentId: string;
     readonly cwd: string;
     readonly files: Readonly<Record<string, string>>;
+    readonly assertCurrent?: (() => void) | undefined;
   }) => Promise<unknown>;
   readonly files: Readonly<Record<string, string>>;
 }
 
 export async function loadSddInstaller(): Promise<SddInstaller> {
   const [install, protocol] = await Promise.all([import("./install"), import("./protocol")]);
-  return { ensure: install.ensureSddProtocol, files: protocol.SDD_PROTOCOL_FILES };
+  return {
+    files: protocol.SDD_PROTOCOL_FILES,
+    ensure: ({ assertCurrent, ...input }) => {
+      if (!assertCurrent) return install.ensureSddProtocol(input);
+      const rpc = install.createEnvironmentSddFileRpc(input.environmentId as EnvironmentId);
+      return install.ensureSddProtocol({
+        ...input,
+        rpc: {
+          ...rpc,
+          writeFile(cwd, path, contents) {
+            assertCurrent();
+            return rpc.writeFile(cwd, path, contents);
+          },
+        },
+      });
+    },
+  };
 }
 
 function reasonOf(error: unknown): string {
@@ -145,15 +174,21 @@ function reasonOf(error: unknown): string {
  * it does not; the caller then stops before anything is uploaded, declined or cleared.
  */
 export async function installSddProtocolForSend(
-  input: { readonly environmentId: string; readonly cwd: string },
+  input: {
+    readonly environmentId: string;
+    readonly cwd: string;
+    readonly assertCurrent?: (() => void) | undefined;
+  },
   load: () => Promise<SddInstaller> = loadSddInstaller,
 ): Promise<string | null> {
   try {
     const installer = await load();
+    input.assertCurrent?.();
     await installer.ensure({
       environmentId: input.environmentId,
       cwd: input.cwd,
       files: installer.files,
+      assertCurrent: input.assertCurrent,
     });
     return null;
   } catch (error) {
@@ -186,6 +221,7 @@ export async function installSddProtocolWatched(
     readonly cwd: string;
     readonly watch: () => () => SddComposerEdits;
     readonly changed: () => boolean;
+    readonly readWriteError?: () => string | null;
   },
   load: () => Promise<SddInstaller> = loadSddInstaller,
 ): Promise<SddInstallOutcome> {
@@ -194,7 +230,16 @@ export async function installSddProtocolWatched(
   let edits: SddComposerEdits;
   try {
     error = await installSddProtocolForSend(
-      { environmentId: input.environmentId, cwd: input.cwd },
+      {
+        environmentId: input.environmentId,
+        cwd: input.cwd,
+        assertCurrent: input.readWriteError
+          ? () => {
+              const error = input.readWriteError?.();
+              if (error != null) throw new Error(error);
+            }
+          : undefined,
+      },
       load,
     );
   } finally {

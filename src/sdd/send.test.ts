@@ -77,13 +77,16 @@ describe("carriesSddContext", () => {
   });
 
   it("agrees with what withSigmaContext sends", () => {
-    for (const text of ["Build it", "/compact", "Plain\n\ntext", "/src/a.ts needs review"]) {
-      for (const attachments of [0, 1]) {
-        const sddSends = withSigmaContext(text, [], BRIEF, undefined, true, attachments) !== text;
-        expect(
-          carriesSddContext(text, { brief: BRIEF, sdd: true }, undefined, attachments),
-          `${text} with ${attachments} attachments`,
-        ).toBe(sddSends);
+    for (const workspace of [false, true]) {
+      for (const text of ["Build it", "/compact", "Plain\n\ntext", "/src/a.ts needs review"]) {
+        for (const attachments of [0, 1]) {
+          const sddSends =
+            withSigmaContext(text, [], BRIEF, undefined, true, attachments, workspace) !== text;
+          expect(
+            carriesSddContext(text, { brief: BRIEF, sdd: true }, undefined, attachments, workspace),
+            `${text} with ${attachments} attachments`,
+          ).toBe(sddSends);
+        }
       }
     }
   });
@@ -172,9 +175,20 @@ describe("planSddSend", () => {
     expect(plan.kind === "blocked" && plan.error).toMatch(/draft was kept/);
   });
 
-  it("blocks a multi-folder task capsule instead of using its managed root", () => {
-    const plan = planSddSend(input({ workspaceProject: true }));
-    expect(plan.kind === "blocked" && plan.error).toMatch(/several folders/);
+  it("installs a task capsule protocol at the managed capsule root", () => {
+    const workspaceRoot = "/managed/capsules/task";
+    expect(planSddSend(input({ workspaceProject: true, workspaceRoot }))).toEqual({
+      kind: "install",
+      cwd: workspaceRoot,
+    });
+  });
+
+  it("blocks a workspace send whose turn would start outside the capsule root", () => {
+    const workspace = { workspaceProject: true, workspaceRoot: "/managed/capsules/task" };
+    for (const target of [{ worktreePath: "/worktrees/task" }, { worktreeMode: true }]) {
+      const plan = planSddSend(input({ ...workspace, ...target }));
+      expect(plan.kind === "blocked" && plan.error).toMatch(/capsule root/);
+    }
   });
 
   it("blocks a worktree that does not exist yet instead of falling back to the project root", () => {
@@ -448,6 +462,30 @@ describe("installSddProtocolWatched", () => {
       installerOver(rpc),
     );
     expect(outcome).toEqual({ kind: "changed" });
+  });
+
+  it("skips the installation when the workspace destination moves during lazy loading", async () => {
+    let writeError: string | null = null;
+    const ensure = vi.fn();
+    const outcome = await installSddProtocolWatched(
+      {
+        environmentId: ENV,
+        cwd: "/managed/capsules/task",
+        watch: watcher([]),
+        changed: () => false,
+        readWriteError: () => writeError,
+      },
+      async () => {
+        await Promise.resolve();
+        writeError = "Workspace changed";
+        return { files: BUNDLE, ensure };
+      },
+    );
+    expect(ensure).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      kind: "failed",
+      error: expect.stringContaining("Workspace changed"),
+    });
   });
 
   it("asks for the setup again only once the install is back", async () => {
