@@ -221,11 +221,12 @@ export async function installSddProtocolWatched(
     readonly cwd: string;
     readonly watch: () => () => SddComposerEdits;
     readonly changed: () => boolean;
-    readonly readWriteError?: () => string | null;
+    readonly readWriteError?: (() => string | null) | undefined;
   },
   load: () => Promise<SddInstaller> = loadSddInstaller,
 ): Promise<SddInstallOutcome> {
   const stopWatching = input.watch();
+  const { readWriteError } = input;
   let error: string | null;
   let edits: SddComposerEdits;
   try {
@@ -233,10 +234,10 @@ export async function installSddProtocolWatched(
       {
         environmentId: input.environmentId,
         cwd: input.cwd,
-        assertCurrent: input.readWriteError
+        assertCurrent: readWriteError
           ? () => {
-              const error = input.readWriteError?.();
-              if (error != null) throw new Error(error);
+              const error = readWriteError();
+              if (error !== null) throw new Error(error);
             }
           : undefined,
       },
