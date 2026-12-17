@@ -103,6 +103,7 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     await composer.fill(text);
     await composer.press("Enter");
     await screen.getByText(text, { exact: true }).waitFor();
+    await screen.getByRole("button", "Submit message", { exact: true }).waitFor();
   };
 
   const expectFourByTwo = async () => {
@@ -132,6 +133,7 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     const picker = screen.getByLabel("Model", { exact: true });
     const current = (await picker.textContent()) ?? "";
     await picker.tap();
+    await screen.getByRole("option", "Showcase", { exact: true }).waitFor();
     for (const option of await screen.getByRole("option").all()) {
       const label = ((await option.textContent()) ?? "").trim();
       if (label && !current.includes(label)) {
@@ -420,6 +422,7 @@ test(
     await ui.role("Workers").tap();
     await workerInstructions.fill(fromSdd);
     await ui.role("Analyst").tap();
+    await screen.getByRole("switch", "Use Analyst", { exact: true }).tap();
     await analystInstructions.fill(sddOnly);
     await ui.close();
 
@@ -438,7 +441,7 @@ test(
         sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false },
         roles: {
           workers: { instructions: fromTeam },
-          analyst: { instructions: sddOnly },
+          analyst: { enabled: true, instructions: sddOnly },
         },
       });
     await ui.close();
@@ -496,10 +499,21 @@ test(
     await expect(ui.choice("Mode", "Team", true)).toHaveCount(1);
     await ui.close();
     await ui.send("Keep planning with the team");
+    await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
+    await expect(ui.blocks(CLEARED)).toHaveCount(0);
+
+    await ui.open();
+    await ui.role("Workers").tap();
+    const updatedInstructions = `${fromTeam} Report the checks that ran.`;
+    await workerInstructions.fill(updatedInstructions);
+    await ui.close();
+    await ui.send("Use the updated team instructions");
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(2);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(0);
     await expect(ui.blocks(CLEARED)).toHaveCount(0);
     await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: fromTeam })).toHaveCount(2);
+    await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: updatedInstructions })).toHaveCount(1);
     for (const needle of [fromSdd, sddOnly, ...sddSettingsContext]) {
       await expect(ui.blocks(needle), needle).toHaveCount(0);
     }
