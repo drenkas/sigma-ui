@@ -106,6 +106,24 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     await screen.getByRole("button", "Submit message", { exact: true }).waitFor();
   };
 
+  /**
+   * Sends a short reply and waits until it has really gone out: the composer let go of the draft,
+   * the reply shows in the thread, and the thread is ready for the next message. Matching the text
+   * by count tolerates a short reply such as "1" also appearing elsewhere on the page.
+   */
+  const reply = async (text: string) => {
+    const composer = screen.getByTestId("composer-editor");
+    await composer.fill(text);
+    await composer.press("Enter");
+    await expect
+      .poll(async () => ((await composer.textContent()) ?? "").includes(text))
+      .toBe(false);
+    await expect
+      .poll(async () => (await screen.getByText(text, { exact: true }).all()).length)
+      .toBeGreaterThan(0);
+    await screen.getByRole("button", "Submit message", { exact: true }).waitFor();
+  };
+
   const expectFourByTwo = async () => {
     const boxes = [];
     for (const { label } of ROLES) {
@@ -183,6 +201,7 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     close,
     mode,
     send,
+    reply,
     expectFourByTwo,
     pickOtherModel,
     savedProfile,
@@ -562,5 +581,62 @@ test(
     expect(await NodeFSP.readFile(`${project}/.sigma/sdd/1/manifest.json`, "utf8")).toBe(
       first.manifestSource,
     );
+  },
+);
+
+test(
+  "A short reply under an unchanged SDD setup goes out as typed, and a changed setup brings the full brief back",
+  WEB,
+  async ({ t3, app, screen, browser }) => {
+    const project = await t3.project("sdd-short-reply");
+    const thread = await t3.thread({ project, title: "Short replies", messages: ["Hello"] });
+    const ui = studio(screen, browser, app.baseUrl ?? "", project);
+    // Every sent context is one folded "Sigma context" block, whatever it carries.
+    const anyContext = ui.blocks("Sigma context");
+    await t3.open(thread);
+
+    // The first SDD message carries the whole brief and installs the protocol.
+    await ui.open({ timeout: 120_000 });
+    await ui.master.tap();
+    await ui.mode("SDD");
+    await ui.close();
+    await ui.send("Write the spec");
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks("depth: standard (")).toHaveCount(1);
+    await expect(anyContext).toHaveCount(1);
+    await screen.getByText("second fixture turn complete", { exact: true }).waitFor();
+    const installed = await ui.installed();
+
+    // The same setup: a short reply is sent as typed. It really goes out and the thread is ready
+    // again, but the thread gains no context block and no second brief.
+    await ui.reply("1");
+    await expect(anyContext).toHaveCount(1);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks("SDD reminder: you are still the sole lead")).toHaveCount(1);
+
+    // A change to the effective setup restores the full brief, with the new setting in it.
+    await ui.open();
+    await ui.choice("Depth", "Full").tap();
+    await expect(ui.choice("Depth", "Full", true)).toHaveCount(1);
+    await ui.close();
+    await ui.reply("2");
+    await expect(anyContext).toHaveCount(2);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
+    await expect(ui.blocks("depth: full (")).toHaveCount(1);
+    await expect(ui.blocks("depth: standard (")).toHaveCount(1);
+    await expect(ui.blocks("Only the SDD setup and task below apply.")).toHaveCount(2);
+    await expect(ui.blocks("SDD reminder: you are still the sole lead")).toHaveCount(2);
+
+    // The new setup is now the unchanged one, so the next short reply adds nothing again.
+    await ui.reply("3");
+    await expect(anyContext).toHaveCount(2);
+    await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
+
+    // None of this reinstalled or rewrote the protocol.
+    const final = await ui.installed();
+    expect(final.core).toBe(installed.core);
+    expect(final.manifestSource).toBe(installed.manifestSource);
+    expect(final.coreModified).toBe(installed.coreModified);
+    expect(final.manifestModified).toBe(installed.manifestModified);
   },
 );
