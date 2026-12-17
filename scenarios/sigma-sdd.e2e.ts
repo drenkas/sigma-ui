@@ -3,9 +3,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import type { Browser } from "@e2e-dev/web";
+import { ThreadId } from "@t3tools/contracts";
 import { expect, type Screen } from "e2e";
+import * as Effect from "effect/Effect";
 
-import { environmentId, runPromise, test, WEB } from "./t3.ts";
+import { T3_HOME } from "../e2e.config.ts";
+import { environmentId, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 // The eight SDD roles in the order the 4x2 grid shows them, with the delegate_task role each one
 // is briefed as (src/sdd/profile.ts).
@@ -590,7 +593,35 @@ test(
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("sdd-short-reply");
     const thread = await t3.thread({ project, title: "Short replies", messages: ["Hello"] });
-    const ui = studio(screen, browser, app.baseUrl ?? "", project);
+    const origin = app.baseUrl ?? "";
+    const ui = studio(screen, browser, origin, project);
+    const readUserMessages = () =>
+      runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(T3_HOME, origin);
+          const { messages } = yield* client["orchestration.getThreadProjection"]({
+            threadId: ThreadId.make(thread.threadId),
+            fields: ["messages"],
+          });
+          return messages.filter((message) => message.role === "user");
+        }).pipe(Effect.scoped),
+      );
+    const sendAndRead = async (send: () => Promise<void>) => {
+      const previousIds = new Set((await readUserMessages()).map((message) => message.id));
+      await send();
+      // The projection has persisted text, including any suffix the UI folds into a block.
+      let rawText = "";
+      await expect
+        .poll(async () => {
+          const saved = (await readUserMessages()).filter(
+            (message) => !previousIds.has(message.id),
+          );
+          rawText = saved[0]?.text ?? "";
+          return saved.length;
+        })
+        .toBe(1);
+      return rawText;
+    };
     // Every sent context is one folded "Sigma context" block, whatever it carries.
     const anyContext = ui.blocks("Sigma context");
     await t3.open(thread);
@@ -600,7 +631,7 @@ test(
     await ui.master.tap();
     await ui.mode("SDD");
     await ui.close();
-    await ui.send("Write the spec");
+    await sendAndRead(() => ui.send("Write the spec"));
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
     await expect(ui.blocks("depth: standard (")).toHaveCount(1);
     await expect(anyContext).toHaveCount(1);
@@ -609,7 +640,7 @@ test(
 
     // The same setup: a short reply is sent as typed. It really goes out and the thread is ready
     // again, but the thread gains no context block and no second brief.
-    await ui.reply("1");
+    expect(await sendAndRead(() => ui.reply("1"))).toBe("1");
     await expect(anyContext).toHaveCount(1);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
     await expect(ui.blocks("SDD reminder: you are still the sole lead")).toHaveCount(1);
@@ -619,7 +650,13 @@ test(
     await ui.choice("Depth", "Full").tap();
     await expect(ui.choice("Depth", "Full", true)).toHaveCount(1);
     await ui.close();
-    await ui.reply("2");
+    const changed = await sendAndRead(() => ui.reply("2"));
+    expect(changed).toMatch(/^2\n\n<sigma_context>\n/);
+    expect(changed).toContain("Only the SDD setup and task below apply.");
+    expect(changed).toContain(SDD_BRIEF);
+    expect(changed).toContain("depth: full (");
+    expect(changed).toContain("SDD reminder: you are still the sole lead");
+    expect(changed).toMatch(/\n<\/sigma_context>$/);
     await expect(anyContext).toHaveCount(2);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
     await expect(ui.blocks("depth: full (")).toHaveCount(1);
@@ -628,7 +665,7 @@ test(
     await expect(ui.blocks("SDD reminder: you are still the sole lead")).toHaveCount(2);
 
     // The new setup is now the unchanged one, so the next short reply adds nothing again.
-    await ui.reply("3");
+    expect(await sendAndRead(() => ui.reply("3"))).toBe("3");
     await expect(anyContext).toHaveCount(2);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
 
