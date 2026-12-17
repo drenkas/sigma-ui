@@ -631,8 +631,11 @@ test(
     await ui.master.tap();
     await ui.mode("SDD");
     await ui.close();
-    await sendAndRead(() => ui.send("Write the spec"));
+    const initial = await sendAndRead(() => ui.send("Write the spec"));
+    expect(initial).toContain(SDD_BRIEF);
+    expect(initial).toContain("Interactive questions");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
+    await expect(ui.blocks("Interactive questions")).toHaveCount(1);
     await expect(ui.blocks("depth: standard (")).toHaveCount(1);
     await expect(anyContext).toHaveCount(1);
     await screen.getByText("second fixture turn complete", { exact: true }).waitFor();
@@ -655,10 +658,12 @@ test(
     expect(changed).toContain("Only the SDD setup and task below apply.");
     expect(changed).toContain(SDD_BRIEF);
     expect(changed).toContain("depth: full (");
+    expect(changed).toContain("Interactive questions");
     expect(changed).toContain("SDD reminder: you are still the sole lead");
     expect(changed).toMatch(/\n<\/sigma_context>$/);
     await expect(anyContext).toHaveCount(2);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
+    await expect(ui.blocks("Interactive questions")).toHaveCount(2);
     await expect(ui.blocks("depth: full (")).toHaveCount(1);
     await expect(ui.blocks("depth: standard (")).toHaveCount(1);
     await expect(ui.blocks("Only the SDD setup and task below apply.")).toHaveCount(2);
