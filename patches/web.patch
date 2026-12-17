@@ -120,7 +120,7 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..505fc45fa3f940b949840ad928d5d265
    using _environment = installFakeEnvironment([thread], {
 
 diff --git a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
-index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..38c1667e073bfdea5f8d28baab41e720ce8e1c08 100644
+index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..01b81f3c915c620603b6ea27c132bff54d7370c3 100644
 --- a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
 @@ -1,13 +1,17 @@
@@ -167,7 +167,7 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..38c1667e073bfdea5f8d28baab41e720
  
  const CLAUDE = ProviderInstanceId.make("claudeAgent");
  const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
-@@ -123,3 +135,160 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
+@@ -123,3 +135,158 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
    await vi.waitFor(() => expect(messages()).toContainEqual(sent));
    expect(messages()).toEqual([sent]);
  });
@@ -232,9 +232,7 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..38c1667e073bfdea5f8d28baab41e720
 +      kind === "already refreshed" ? "2026-03-17T19:12:27.000Z" : "2026-03-17T19:12:29.000Z",
 +    );
 +    const userWithBrief = { ...user, text: full("Setup"), startedAt: briefAt };
-+    const manualCommand = original.items.find(
-+      (item) => item.type === "user_message" && item.id !== user.id,
-+    )!;
++    const manualCommand = original.items.filter((item) => item.type === "user_message")[1]!;
 +    const thread = {
 +      ...original,
 +      items: [
