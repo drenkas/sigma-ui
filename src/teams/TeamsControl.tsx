@@ -467,7 +467,10 @@ export function TeamsControl(props: {
             ) : null}
             <p className="text-muted-foreground text-xs">
               {on && sdd ? (
-                <T>The lead receives the SDD setup with every message.</T>
+                <T>
+                  Follow-ups skip unchanged SDD instructions. Sigma resends them when they change or
+                  after compaction.
+                </T>
               ) : on && profile && !profileIsActive(withMode(profile, "team")) ? (
                 <T>Enable a role with a model to start delegating.</T>
               ) : on ? (
