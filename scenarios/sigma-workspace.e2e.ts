@@ -176,7 +176,7 @@ test(
     }
 
     // The protocol lives at the capsule root and matches its manifest. Neither source is touched.
-    const directory = `${root}/.sigma/sdd/1`;
+    const directory = `${root}/.sigma/sdd/2`;
     await expect.poll(() => exists(`${directory}/manifest.json`), { timeout: 15_000 }).toBe(true);
     const core = await NodeFSP.readFile(`${directory}/core.md`, "utf8");
     const manifest = JSON.parse(await NodeFSP.readFile(`${directory}/manifest.json`, "utf8")) as {
@@ -184,7 +184,7 @@ test(
       readonly files: Readonly<Record<string, string>>;
     };
     expect(core.length).toBeGreaterThan(0);
-    expect(manifest.version).toBe("1");
+    expect(manifest.version).toBe("2");
     expect(manifest.files).toEqual(
       expect.objectContaining({
         "core.md": NodeCrypto.createHash("sha256").update(core).digest("hex"),

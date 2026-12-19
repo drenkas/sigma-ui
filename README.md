@@ -78,7 +78,7 @@ Select a capsule in the sidebar to filter its chats. Use **+** beside the name t
 2. Click the network or document icon beside the model picker. The preset name appears next to the icon when orchestration is on and there’s room. In the **Orchestration** panel, use the switch next to **On in this chat** or **Off in this chat** to turn it on, then choose **Mode → SDD**.
 3. Pick one lead model and send a regular message. For example, “Design payment retries across `payments-api` and `store-ui` as `payment-retry-limit`. Interview me first.” To resume later, send “Resume `payment-retry-limit`” from a Local SDD thread in the same capsule.
 
-On the first send, Sigma installs or verifies `.sigma/sdd/1/` in `$T3_HOME/capsules/<id>`, alongside `CAPSULE.md`. The lead later creates `docs/features/<slug>/.sdd.json` there and uses it to resume from the recorded stage. Feature documents stay in the capsule root.
+On the first send, Sigma installs or verifies `.sigma/sdd/2/` in `$T3_HOME/capsules/<id>`, alongside `CAPSULE.md`. The lead later creates `docs/features/<slug>/.sdd.json` there and uses it to resume from the recorded stage. Feature documents stay in the capsule root.
 
 The feature determines which repositories the lead uses. There is no primary repository, and folder order has no effect. The lead checks each affected checkout separately and verifies behavior across repositories when the feature requires it. With **Auto-commit** on, the lead asks for consent per feature, repository and branch before committing verified task changes. See [SDD mode](#sdd-mode) for the shared preset settings.
 
@@ -144,31 +144,29 @@ The **Team**, **SDD** or **Off** choice is local to the chat. Each chat starts w
 
 A preset’s roles, members, effort and instructions, and the SDD depth, document language and auto-commit settings, stay shared. Changing them affects every chat that uses the preset.
 
-SDD adds the roles **Analyst**, **Architect** and **Planner** to **Research**, **Workers**, **UI**, **QA** and **Review**. Assign models as in a team. A role with no model, or switched off, runs as a fresh delegate with no model preference and is marked degraded. Sigma never changes a model silently. An assigned model that is unavailable is reported to you.
+SDD adds the roles **Analyst**, **Architect** and **Planner** to **Research**, **Workers**, **UI**, **QA** and **Review**. A role with no model, or switched off, runs as a fresh delegate with no model preference and is marked degraded.
 
-The lead interviews you, then moves one feature through spec, design, tasks, implementation and verification. The lead writes only the documents the protocol assigns to its stage and the state file, never code or tests. Fresh delegates write the rest, one editing delegate at a time and each reviewed by a new reviewer.
+New features follow **Discovery & interview → Architecture → Planning → Implementation → Code review → Security → Live QA**. The lead interviews, plans, delegates and checks results. Workers own code, regression tests and fixes in coherent slices. One independent reviewer normally checks the complete diff. Additional reviewers cover distinct risks. Rechecks focus on the affected findings and dependencies.
 
-| Setting | What it does |
-| --- | --- |
-| **Depth** | **Quick**, **Standard** (default) or **Full**: how long the interview is and how many stages and reviews run. |
-| **Document language** | English (default) or Ukrainian for the feature documents. Code and identifiers stay English. |
-| **Auto-commit** | On by default. In a regular project, the lead asks once per feature and branch for explicit permission, then commits the documents and each verified task. In a capsule, consent applies per affected repository and branch, and feature documents stay local. With it off, nothing is staged or committed. |
-
-- **Gates are model-directed.** The protocol tells the models to run gates and checks between stages. Sigma does not enforce them, so read the results yourself.
-- **Questions use the question tool.** The SDD instructions tell the lead to put every question to you, from the feature choice and interview to approvals, waivers and commit consent, through the provider’s native question tool (Codex `request_user_input_async`, Claude `AskUserQuestion` or an equivalent). When several independent questions are already known, the lead sends them in one native request, up to the tool’s actual limit, and splits them into as few requests as needed if they don’t fit. Questions that depend on an earlier answer wait for a follow-up request. Sigma sets no fixed cap per provider. At **Quick**, **Standard** and **Full** depth, each individual question counts toward that depth’s question ceiling. The ceiling is a limit, not a quota to fill. Approvals, waivers and commit consent are always asked in their own requests, never bundled with interview questions, and the lead waits for your explicit answer. A cancelled or unanswered prompt is not consent, and after a cancellation the lead does not ask again until your next message. If no usable tool exists or the call fails, the lead falls back to plain chat. Secrets go through T3’s secret prompt, and permission prompts stay as they are. This is model guidance, not enforced by Sigma, so a model can still ask in chat or batch differently.
-- **Shipping is separate.** Permission to commit is not permission to push, open a PR, merge or deploy. The lead asks each time.
+- **Depth** controls how deeply Quick, Standard and Full investigate the change. Every depth asks only about material uncertainty or conflict after consulting prior decisions and project evidence. The lead groups independent questions in the native questionnaire and defers dependent questions. There are no question quotas or routine stage approvals. Permissions remain separate.
+- **Document language** selects English or Ukrainian. Keep original requirements and agreed decisions in `decisions.md`. Add `design.md` for complex work. The runtime generates `plan.md` and `timeline.md`. After planning the lead attaches the sanitized decisions file to an existing Jira issue identified in context when authorized. The runtime tracks the receipt for each revision. Pending publication allows independent local work and keeps completion open. Without an issue the workflow stays local and creates no ticket.
+- **Auto-commit** enables commits only with explicit permission for the feature, checkout and branch. A change of model, depth or language preserves existing scoped permission. Turning auto-commit off prevents staging and committing. Pushing, opening a PR, merging and deploying require their own authorization.
+- **Security** uses the fixed Claude Mythos 5.2 target (`claudeAgent` / `claude-mythos-5-2`) to match current published advisories with resolved versions, documented requirements and existing scanner results. No fallback is allowed. Missing Mythos or required evidence blocks completion.
+- **Live QA** checks the running build locally, in a dynamic environment or on stage. User-facing flows require a real browser, authorized test account and real integrations. Use secure credential entry. Report missing access as blocked. Reopen affected work after a defect and verify the corrected revision.
 - **Scope.** SDD sends from a single lead in a regular message. In a regular project it works in the chat’s existing checkout. See [Run SDD across repositories](#run-sdd-across-repositories) for workspace capsules. Generated [Team workflows](#workflows) are available in Team mode.
-- **The SDD block is sent when needed.** A regular message omits the SDD block when the effective setup and capsule brief match a message the provider has already read. The full block, with a reminder to re-read the protocol files, is sent on the first send, when the effective setup or capsule changes, after a manual compact or a compaction T3 reports, and when the thread has no delivery history to check. A message that queues behind a running turn can be reordered, so it always carries the full block. A cancelled pending message does not count as delivered. Expand **Sigma context** on a message to see whether it carried the block.
+- **The SDD block is sent when needed.** A regular message omits the SDD block when the effective setup and capsule brief match a message the provider has already read. The full block, with a reminder to refresh missing context, is sent on the first send, when the effective setup or capsule changes, after a manual compact or a compaction T3 reports, and when the thread has no delivery history to check. A message that queues behind a running turn can be reordered, so it always carries the full block. A cancelled pending message does not count as delivered. Expand **Sigma context** on a message to see whether it carried the block.
 
 #### Protocol files and state
 
-Before each regular SDD message, Sigma installs or verifies `.sigma/sdd/1/` in the chat’s checkout or capsule root, even when the message omits the SDD block. A verified install writes nothing. Keep the protocol files untracked. Sigma leaves `.gitignore` as is.
+Before each regular SDD message, Sigma installs or verifies `.sigma/sdd/2/` in the chat’s checkout or capsule root, even when the message omits the SDD block. A verified install writes nothing. Keep the protocol files untracked. Sigma leaves `.gitignore` as is.
 
-The lead owns `docs/features/<slug>/.sdd.json` and uses it to resume the feature from the recorded stage.
+From the project or capsule root the lead runs `node .sigma/sdd/2/runtime.mjs <slug>` with a JSON operation on stdin (Node 24, see installed `runtime.md`). The runtime manages `docs/features/<slug>/.sdd.json`, validates dependencies and evidence fields, checks revision consistency and updates the plan and timeline. Use `{"op":"status"}` to resume. After an interrupted update inspect state before using `{"op":"sync"}` to repair the latest projection. The runtime validates reported results. Actual model selection, Jira uploads, published advisory checks and browser work depend on the lead and available tools.
+
+Existing v1 state stays in place. The lead runs `node .sigma/sdd/2/verify-v1.mjs` to verify the original `.sigma/sdd/1/` files before resuming the legacy protocol. Missing or changed legacy files block that resume.
 
 Sigma checks the whole package before it writes anything, and checks again just before it creates each missing file. If an installed file differs from the bundled one, including a file you created or edited in the meantime, Sigma refuses to send and names the file instead of replacing it. T3’s file API has no exclusive create or compare-and-swap, so a change made in the instant between that last check and the write can still be overwritten. A link that points outside the checkout is refused, but a link that stays inside it is followed, so Sigma reads and writes its target.
 
-To recover, copy any change you want to keep elsewhere, then move or delete `.sigma/sdd/1/` (or restore it from version control) and send again. The protocol installs fresh, and missing files from an interrupted install are written on the next send. Maintainers must bump `SDD_PROTOCOL_VERSION` in `src/sdd/install.ts` whenever the bundled content changes. A new version installs beside the old one.
+To recover, copy any change you want to keep elsewhere, then move or delete `.sigma/sdd/2/` (or restore it from version control) and send again. The protocol installs fresh, and missing files from an interrupted install are written on the next send. Maintainers must bump `SDD_PROTOCOL_VERSION` in `src/sdd/install.ts` whenever the bundled content changes. A new version installs beside the old one.
 
 #### Example
 
@@ -176,14 +174,14 @@ In a regular project, switch **Orchestration → Mode** to **SDD**, assign a mod
 
 > Add a retry limit to checkout payments. Interview me first.
 
-Answer the lead’s questions. It writes the documents in `docs/features/payment-retry-limit/` and asks to commit them before it does. Review each stage, then tell it to continue. Ask for a push or PR separately when you are ready.
+Answer any unresolved questions. The lead records decisions and progresses through the plan. Ask for a push or PR separately when ready.
 
 #### Methodology
 
 The methodology is adapted from [genkovich/sdd](https://github.com/genkovich/sdd/tree/b7e1e6ecdb9e38e1bccede006af7890f6d52a1f0). Sigma’s version differs from the original:
 
-- It needs no plugin, developer config or slash commands. The lead follows bundled files in `.sigma/sdd/1/`.
-- The design stage needs an architecture decision record (ADR) for each decision that meets at least two of three tests: it is irreversible, it spans several modules, and it has real alternatives. If no ADR is written for such a decision, a reviewer or you must waive it explicitly with a reason. The SAD has 12 sections.
+- It needs no plugin, developer config or slash commands. The lead follows bundled files in `.sigma/sdd/2/`.
+- Complex designs use relevant Arc42 views and inline architecture decisions. Simple changes keep the rationale with the requirement.
 - It requires a test plan, test-first (TDD) work and review evidence.
 
 It does not claim compatibility with the original plugin.
@@ -240,7 +238,7 @@ New T3 releases can change the integration points. If an update fails, restore t
 | A team is missing or no agents start | Check this device’s preset, enabled roles, provider availability and delegation tools. Check whether the chat is set to **Off**. |
 | A capsule cannot load | Use **Edit capsule** to recreate a missing `CAPSULE.md`. For a task file, reopen **Task capsules** and choose **Reload**. |
 | Capsule SDD asks for Local mode | Sigma keeps your draft. Switch to **Local** and send it manually. If the thread already has a worktree, copy the draft into a new Local thread in the same capsule, select SDD and send it there. |
-| SDD reports a changed protocol file | Keep what you need from `.sigma/sdd/1/`, move or delete the folder and send again. See [SDD mode](#sdd-mode). |
+| SDD reports a changed protocol file | Keep what you need from `.sigma/sdd/2/`, move or delete the folder and send again. See [SDD mode](#sdd-mode). |
 | The graph is missing | Complete a turn and check that **Lineage** is visible in thread details. |
 
 <details>

@@ -1,3 +1,4 @@
+// Frozen v1 bundle. Existing features use its original files and state until completion.
 import {
   CORE_MD,
   DEPTH_MD,

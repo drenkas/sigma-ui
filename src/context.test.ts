@@ -73,7 +73,7 @@ describe("SDD sends", () => {
     expect(text).toBe("Build it");
     expect(context).toContain(BRIEF);
     expect(context).toContain("Capsule A");
-    expect(context).toContain(".sigma/sdd/1/core.md");
+    expect(context).toContain(".sigma/sdd/2/core.md");
     expect(context?.endsWith(SDD_CONTEXT_REMINDER)).toBe(true);
     expect(context).toContain("Only the SDD setup and task below apply.");
   });
@@ -288,25 +288,17 @@ describe("workspace SDD sends", () => {
     ).toBe(CLEARED_SDD);
   });
 
-  it("overrides discovery freshness and command detection only in workspace SDD", () => {
+  it("scopes discovery and command detection only in workspace SDD", () => {
     const workspace = splitSigmaContext(
       withSigmaContext("Resume", [], BRIEF, "Task", true, 0, true),
     ).context;
-    expect(workspace).toContain("Override the discovery guide and architecture-map template");
-    expect(workspace).toContain("each checkout's reflects_commit");
+    expect(workspace).toContain(".sigma/sdd/2/workspace.md");
     expect(workspace).toContain("compare the current membership and selected checkout set");
-    expect(workspace).toContain(
-      "Verify ancestry and committed, staged, unstaged and untracked changes separately",
-    );
-    expect(workspace).toContain("Override the commands.md cache and detection scope");
-    expect(workspace).toContain(".sdd.json at checkouts.<checkout>.commands");
-    expect(workspace).toContain(
-      "Each affected checkout must independently satisfy its required gates",
-    );
-
+    expect(workspace).toContain("committed, staged, unstaged and untracked changes");
+    expect(workspace).toContain("Detect commands per checkout");
+    expect(workspace).toContain("Each affected checkout must independently satisfy its required gates");
     const plain = splitSigmaContext(withSigmaContext("Resume", [], BRIEF, "Task", true)).context;
-    expect(plain).not.toContain("Override the discovery guide");
-    expect(plain).not.toContain("Override the commands.md cache");
+    expect(plain).not.toContain("Detect commands per checkout");
   });
 
   it("preserves provider commands and applies workspace rules to sends with attachments", () => {

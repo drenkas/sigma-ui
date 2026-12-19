@@ -42,9 +42,9 @@ type StoredProfile = {
   readonly roles: Readonly<Record<string, StoredRole>>;
 };
 
-/** What the scenario reads from the disposable project's `.sigma/sdd/1` folder. */
+/** What the scenario reads from the disposable project's `.sigma/sdd/2` folder. */
 async function readProtocol(project: string) {
-  const directory = `${project}/.sigma/sdd/1`;
+  const directory = `${project}/.sigma/sdd/2`;
   const [core, manifestSource, coreInfo, manifestInfo] = await Promise.all([
     NodeFSP.readFile(`${directory}/core.md`, "utf8"),
     NodeFSP.readFile(`${directory}/manifest.json`, "utf8"),
@@ -185,7 +185,7 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
       );
     await expect.poll(present, { timeout: 15_000 }).toBe(true);
     const files = await readProtocol(project);
-    expect(files.manifest.version).toBe("1");
+    expect(files.manifest.version).toBe("2");
     expect(Object.keys(files.manifest.files)).toContain("core.md");
     expect(files.core.length).toBeGreaterThan(0);
     const digest = NodeCrypto.createHash("sha256").update(files.core).digest("hex");
@@ -253,7 +253,7 @@ test(
       "depth: full (",
       "write docs/features artifacts in Ukrainian",
       "autoCommit is OFF: never stage or commit",
-      "SDD reminder: you are still the sole lead",
+      "SDD reminder: remain the sole lead",
       /(?:NO MODEL ASSIGNED|OFF): DEGRADED/,
       ...ROLES.map(({ id, task }) => `- ${id} [role "${task}"]`),
     ]) {
@@ -301,8 +301,8 @@ test(
     await ui.send("Write the plan");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
     await expect(ui.blocks("depth: full (")).toHaveCount(2);
-    await expect(ui.blocks("Targets (pick one per task):")).toHaveCount(2);
-    await expect(ui.blocks('{"providerInstanceId":')).toHaveCount(2);
+    await expect(ui.blocks("Target:")).toHaveCount(2);
+    await expect(ui.blocks('"model":"claude-mythos-5-2"')).toHaveCount(2);
     await expect(ui.blocks(/(?:NO MODEL ASSIGNED|OFF): DEGRADED/)).toHaveCount(2);
     await expect(
       ui.blocks("Instructions (pass verbatim to this role's delegates): Cite file:line evidence."),
@@ -350,7 +350,7 @@ test(
       "depth: standard (",
       "write docs/features artifacts in English",
       "autoCommit is ON",
-      "ask the user once per feature and branch for explicit permission to commit",
+      "ask once per feature and branch for explicit permission to commit",
     ]) {
       await expect(ui.blocks(needle), needle).toHaveCount(1);
     }
@@ -562,7 +562,7 @@ test(
     const first = await ui.installed();
 
     // The user edits a bundled file in place. Sigma must not overwrite it or send around it.
-    const corePath = `${project}/.sigma/sdd/1/core.md`;
+    const corePath = `${project}/.sigma/sdd/2/core.md`;
     const edited = `${first.core}\nLocal rule: keep this line.\n`;
     await NodeFSP.writeFile(corePath, edited);
 
@@ -581,7 +581,7 @@ test(
     await expect(composer).toContainText(draft);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
     expect(await NodeFSP.readFile(corePath, "utf8")).toBe(edited);
-    expect(await NodeFSP.readFile(`${project}/.sigma/sdd/1/manifest.json`, "utf8")).toBe(
+    expect(await NodeFSP.readFile(`${project}/.sigma/sdd/2/manifest.json`, "utf8")).toBe(
       first.manifestSource,
     );
   },
@@ -646,7 +646,7 @@ test(
     expect(await sendAndRead(() => ui.reply("1"))).toBe("1");
     await expect(anyContext).toHaveCount(1);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
-    await expect(ui.blocks("SDD reminder: you are still the sole lead")).toHaveCount(1);
+    await expect(ui.blocks("SDD reminder: remain the sole lead")).toHaveCount(1);
 
     // A change to the effective setup restores the full brief, with the new setting in it.
     await ui.open();
@@ -659,7 +659,7 @@ test(
     expect(changed).toContain(SDD_BRIEF);
     expect(changed).toContain("depth: full (");
     expect(changed).toContain("Interactive questions");
-    expect(changed).toContain("SDD reminder: you are still the sole lead");
+    expect(changed).toContain("SDD reminder: remain the sole lead");
     expect(changed).toMatch(/\n<\/sigma_context>$/);
     await expect(anyContext).toHaveCount(2);
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(2);
@@ -667,7 +667,7 @@ test(
     await expect(ui.blocks("depth: full (")).toHaveCount(1);
     await expect(ui.blocks("depth: standard (")).toHaveCount(1);
     await expect(ui.blocks("Only the SDD setup and task below apply.")).toHaveCount(2);
-    await expect(ui.blocks("SDD reminder: you are still the sole lead")).toHaveCount(2);
+    await expect(ui.blocks("SDD reminder: remain the sole lead")).toHaveCount(2);
 
     // The new setup is now the unchanged one, so the next short reply adds nothing again.
     expect(await sendAndRead(() => ui.reply("3"))).toBe("3");

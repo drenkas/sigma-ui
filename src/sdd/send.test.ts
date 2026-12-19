@@ -328,9 +328,9 @@ describe("installSddProtocolForSend", () => {
     expect(result).toBeNull();
     expect(calls).toEqual([{ environmentId: ENV, cwd: "/repo/.worktrees/a" }]);
     expect([...files.keys()].toSorted()).toEqual([
-      ".sigma/sdd/1/core.md",
-      ".sigma/sdd/1/manifest.json",
-      ".sigma/sdd/1/stages/spec.md",
+      ".sigma/sdd/2/core.md",
+      ".sigma/sdd/2/manifest.json",
+      ".sigma/sdd/2/stages/spec.md",
     ]);
   });
 
@@ -348,17 +348,17 @@ describe("installSddProtocolForSend", () => {
     const first = memoryRpc();
     await installSddProtocolForSend({ environmentId: ENV, cwd: "/repo" }, installerOver(first.rpc));
     const edited = memoryRpc(Object.fromEntries(first.files));
-    edited.files.set(".sigma/sdd/1/core.md", "# My own core\n");
+    edited.files.set(".sigma/sdd/2/core.md", "# My own core\n");
     const result = await installSddProtocolForSend(
       { environmentId: ENV, cwd: "/repo" },
       installerOver(edited.rpc),
     );
     expect(result).toMatch(/message was not sent/);
     expect(result).toMatch(/draft was kept/);
-    expect(result).toMatch(/\.sigma\/sdd\/1\/core\.md/);
+    expect(result).toMatch(/\.sigma\/sdd\/2\/core\.md/);
     expect(result).toMatch(/\/repo/);
     expect(edited.writes).toEqual([]);
-    expect(edited.files.get(".sigma/sdd/1/core.md")).toBe("# My own core\n");
+    expect(edited.files.get(".sigma/sdd/2/core.md")).toBe("# My own core\n");
   });
 
   it("fails closed when a read or write fails", async () => {

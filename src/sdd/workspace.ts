@@ -1,4 +1,10 @@
-export const SDD_WORKSPACE_INSTRUCTIONS = `Workspace SDD (authoritative for this setup)
+export const SDD_WORKSPACE_INSTRUCTIONS = `Workspace SDD
+The capsule working directory is the administrative root. Keep docs/features/<slug>/ and .sigma there. Never initialize Git there or stage capsule artifacts. Missing capsule branch metadata is normal. That is expected and does not block planning, implementation or review. For v1 state only, use .sigma/sdd/2/workspace.md instead of the v2 rules below.
+
+Workspace member order confers no primary repository. Identify the affected checkouts and verify their canonical Git roots. On resume compare the current membership and selected checkout set, reconciling changes only where relevant. Check branch, base ancestry and committed, staged, unstaged and untracked changes in affected repositories before writing. Preserve unrelated work. Qualify allowed paths, commands, results and ownership by checkout. Detect commands per checkout from local guidance and manifests, refreshing when inputs change. Each affected checkout must independently satisfy its required gates. Verify cross-repository behavior with integrated evidence.
+Commit serially only with autoCommit on and explicit consent for this feature, repository and branch. One explicit grant can name several repositories and branches. Never retry an uncertain commit before reconciliation.`;
+
+export const LEGACY_WORKSPACE_INSTRUCTIONS = `Workspace SDD (authoritative for this setup)
 Follow the installed v1 guides with the workspace rules below. These rules override conflicting single-checkout directions in the guides, templates, brief and reminder. Keep all other SDD gates, role restrictions, settings, permissions and guards.
 
 - The capsule working directory is the administrative root. Read the protocol, stage guides and templates from .sigma/sdd/1/ there. Keep all SDD documentation there, including CONTEXT.md, docs/architecture-map.md, docs/features/<slug>/ and its .sdd.json, even when documents describe several repositories. Discover features, record state and recover interrupted work from that root. Never initialize Git there, use a parent repository, move SDD files into a checkout, or stage or commit the capsule's local artifacts. Use file fingerprints and exact paths to protect and verify capsule documents and state.

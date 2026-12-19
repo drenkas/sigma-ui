@@ -5,6 +5,7 @@ import {
   pickToggleValue,
   SDD_ARTIFACT_LANGUAGES,
   SDD_DEPTHS,
+  STAGES,
 } from "./SddControls";
 
 describe("pickToggleValue", () => {
@@ -25,6 +26,12 @@ describe("pickToggleValue", () => {
 });
 
 describe("SDD option lists", () => {
+  it("shows discovery through live QA with a distinct security review", () => {
+    expect(STAGES.map(({ id }) => id)).toEqual([
+      "discovery", "architecture", "planning", "implementation", "review", "security", "live-qa",
+    ]);
+  });
+
   it("lists every option once in display order", () => {
     expect(ORCHESTRATION_MODES).toEqual(["team", "sdd"]);
     expect(SDD_DEPTHS).toEqual(["quick", "standard", "full"]);

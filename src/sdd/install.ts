@@ -9,7 +9,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 // A manifest that does not match the bundle is refused, so bump this whenever bundled content changes.
-export const SDD_PROTOCOL_VERSION = "1";
+export const SDD_PROTOCOL_VERSION = "2";
 export const SDD_ROOT = ".sigma/sdd";
 export const SDD_MANIFEST_FILE = "manifest.json";
 
@@ -46,7 +46,7 @@ export interface SddInstallResult {
    * and the rest, or the manifest, were written. `unchanged`: verified, nothing written.
    */
   readonly status: SddInstallStatus;
-  /** Checkout-relative folder that holds the protocol, e.g. `.sigma/sdd/1`. */
+  /** Checkout-relative folder that holds the protocol, e.g. `.sigma/sdd/2`. */
   readonly directory: string;
   /** Checkout-relative paths written by this call, in order; the manifest comes last when written. */
   readonly written: readonly string[];

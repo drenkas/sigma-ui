@@ -49,22 +49,19 @@ const DEPTH_LABELS = {
   full: msg({ context: "SDD depth option" })`Full`,
 } as const;
 const DEPTH_DESCRIPTIONS = {
-  quick: msg`A short interview and the fewest stages, for small, well-understood changes.`,
-  standard: msg`The normal stages, with a check after each one.`,
-  full: msg`A deep interview, every stage and a review of each document, for larger or risky features.`,
+  quick: msg`Focus analysis on the immediate change.`,
+  standard: msg`Trace affected flows and dependencies.`,
+  full: msg`Examine architecture, compatibility and risks in greater depth.`,
 } as const;
 
-const STAGES = [
-  {
-    id: "interview",
-    label: msg({ context: "SDD stage where the lead asks the user questions" })`Interview`,
-  },
-  { id: "spec", label: msg({ context: "SDD stage" })`Spec` },
-  { id: "design", label: msg({ context: "SDD stage" })`Design` },
-  { id: "tasks", label: msg({ context: "SDD stage" })`Tasks` },
-  { id: "implement", label: msg({ context: "SDD stage" })`Implement` },
-  { id: "verify", label: msg({ context: "SDD stage" })`Verify` },
-  { id: "review", label: msg({ context: "SDD stage" })`Review` },
+export const STAGES = [
+  { id: "discovery", label: msg({ context: "SDD stage" })`Discovery & interview` },
+  { id: "architecture", label: msg({ context: "SDD stage" })`Architecture` },
+  { id: "planning", label: msg({ context: "SDD stage" })`Planning` },
+  { id: "implementation", label: msg({ context: "SDD stage" })`Implementation` },
+  { id: "review", label: msg({ context: "SDD stage" })`Code review` },
+  { id: "security", label: msg({ context: "SDD stage" })`Security` },
+  { id: "live-qa", label: msg({ context: "SDD stage" })`Live QA` },
 ] as const;
 
 /** Language names stay in their own language so each reader can find theirs. */
@@ -237,8 +234,8 @@ export function SddSettingsControl(props: {
         <p id={commitHintId} className={FIELD_HINT}>
           {settings.autoCommit ? (
             <T>
-              Asks once per feature and branch, then commits the docs and each verified task. Never
-              pushes or ships.
+              Commits verified changes only with permission for the feature, repository and branch.
+              Shipping requires separate permission.
             </T>
           ) : (
             <T>Nothing is committed. Review and commit the changes yourself.</T>
@@ -263,22 +260,21 @@ export function SddSettingsControl(props: {
               <li>
                 <T>
                   The next regular message installs the protocol files in{" "}
-                  <code className="font-mono text-foreground">.sigma/sdd/1/</code>.
+                  <code className="font-mono text-foreground">.sigma/sdd/2/</code>.
                 </T>
               </li>
               <li>
                 <T>
-                  Each feature keeps its spec, plan and tasks in{" "}
+                  New features keep decisions, a plan, a timeline and any detailed design in{" "}
                   <code className="font-mono text-foreground">docs/features/&lt;slug&gt;/</code>.
                 </T>
               </li>
               <li>
-                <T>Gates between stages are checked by the models. Sigma does not enforce them.</T>
+                <T>Sigma tracks progress. Models verify the evidence for each stage.</T>
               </li>
               <li>
                 <T>
-                  A role without an assigned model is handed to a fresh delegate with no model
-                  preference.
+                  Security review requires Claude Mythos 5.2. If unavailable, the stage stays blocked.
                 </T>
               </li>
             </ul>

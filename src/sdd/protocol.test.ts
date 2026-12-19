@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { TeamRole } from "../teams/teams";
-import {
-  buildSddBrief,
-  DEFAULT_SDD_SETTINGS,
-  SDD_CONTEXT_REMINDER,
-  SDD_ROLE_IDS,
-  type SddProfile,
-} from "./profile";
+import { DEFAULT_SDD_SETTINGS, LEGACY_LEAD_RULES as brief, SDD_ROLE_IDS } from "./profile";
 import {
   SDD_GATE_IDS,
   SDD_ENTRY_FILE,
@@ -509,13 +502,6 @@ describe("SDD git policy", () => {
 describe("SDD cross-file consistency", () => {
   const stageGuide = (stage: string): string =>
     `stages/${stage === "data" ? "data-model" : stage === "gate" ? "refactor-gate" : stage}.md`;
-  const off: TeamRole = { enabled: false, members: [], instructions: "" };
-  const profile: SddProfile = {
-    name: "Spec flow",
-    roles: Object.fromEntries(SDD_ROLE_IDS.map((roleId) => [roleId, off])) as SddProfile["roles"],
-    sdd: DEFAULT_SDD_SETTINGS,
-  };
-  const brief = buildSddBrief(profile);
   const jsonBlocks = (key: string): string[] =>
     [...text(key).matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
   const flat = (key: string): string => text(key).replace(/\s+/g, " ");
@@ -541,10 +527,8 @@ describe("SDD cross-file consistency", () => {
         `${stage}:true`,
       );
     }
-    for (const source of [SDD_CONTEXT_REMINDER, brief]) {
-      expect(source).toContain("data-model.md");
-      expect(source).toContain("refactor-gate.md");
-    }
+    expect(brief).toContain("data-model.md");
+    expect(brief).toContain("refactor-gate.md");
   });
 
   it("only ever sets a gate to a status the vocabulary defines", () => {
@@ -725,7 +709,7 @@ describe("SDD cross-file consistency", () => {
   it("treats autoCommit as possible but never as permission, per feature and branch", () => {
     expect(DEFAULT_SDD_SETTINGS.autoCommit).toBe(true);
     expect(brief).toContain("once per feature and branch for explicit permission to commit");
-    expect(SDD_CONTEXT_REMINDER).toContain("permission for this feature and branch");
+    expect(brief).toContain("permission for this feature and branch");
     for (const key of ["git.md", "state.md"]) expect(text(key)).toContain("branch.consent");
     expect(text("core.md")).toContain("explicit permission for this feature and branch");
     expect(section("state.md", "Settings")).toContain("branch.consent");
@@ -733,7 +717,7 @@ describe("SDD cross-file consistency", () => {
 
   it("records changed settings and reassesses scope in the file and in the brief", () => {
     expect(brief).toMatch(/record the change and reassess scope/);
-    expect(SDD_CONTEXT_REMINDER).toContain("record the change");
+    expect(brief).toContain("record the change");
     expect(section("state.md", "Settings")).toMatch(/Reassess scope/);
     expect(text("core.md")).toContain("§Settings");
   });

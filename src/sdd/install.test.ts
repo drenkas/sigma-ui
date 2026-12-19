@@ -19,7 +19,7 @@ const files = {
   "templates/spec.md": "Unicode ✓ — ok\n",
 };
 const bundleSize = Object.keys(files).length;
-const dir = ".sigma/sdd/1";
+const dir = ".sigma/sdd/2";
 const manifestPath = `${dir}/manifest.json`;
 const cwd = "/work/wt-a";
 const environmentId = "env-1";
@@ -138,7 +138,7 @@ async function failure(promise: Promise<unknown>): Promise<SddInstallError> {
 
 const installed = (): Record<string, string> => ({
   ...Object.fromEntries(Object.entries(files).map(([name, text]) => [`${dir}/${name}`, text])),
-  [manifestPath]: serializeManifest("1", files),
+  [manifestPath]: serializeManifest("2", files),
 });
 
 describe("sha256Hex", () => {
@@ -165,7 +165,7 @@ describe("sha256Hex", () => {
 });
 
 describe("first install", () => {
-  it("writes every file under .sigma/sdd/1 and the manifest last", async () => {
+  it("writes every file under .sigma/sdd/2 and the manifest last", async () => {
     const fs = mockFileSystem();
     const result = await ensure(fs.rpc);
 
@@ -190,7 +190,7 @@ describe("first install", () => {
       version: string;
       files: Record<string, string>;
     };
-    expect(manifest.version).toBe("1");
+    expect(manifest.version).toBe("2");
     expect(Object.keys(manifest.files)).toEqual(Object.keys(files).toSorted());
     for (const [name, text] of Object.entries(files))
       expect(manifest.files[name]).toBe(sha256Hex(text));
@@ -205,11 +205,11 @@ describe("first install", () => {
 
   it("installs a new version beside an existing one", async () => {
     const fs = mockFileSystem({ initial: installed() });
-    const result = await ensure(fs.rpc, { version: "2" });
-    expect(result.directory).toBe(".sigma/sdd/2");
+    const result = await ensure(fs.rpc, { version: "3" });
+    expect(result.directory).toBe(".sigma/sdd/3");
     expect(result.status).toBe("installed");
     expect(fs.disk.get(`${dir}/core.md`)).toBe(files["core.md"]);
-    expect(fs.disk.has(".sigma/sdd/2/manifest.json")).toBe(true);
+    expect(fs.disk.has(".sigma/sdd/3/manifest.json")).toBe(true);
   });
 });
 
@@ -276,7 +276,7 @@ describe("partial installs", () => {
     fs.heal();
     const retry = await ensure(fs.rpc);
     expect(retry.status).toBe("completed");
-    expect(fs.disk.get(manifestPath)).toBe(serializeManifest("1", files));
+    expect(fs.disk.get(manifestPath)).toBe(serializeManifest("2", files));
   });
 
   it("restores a file deleted after a complete install without touching the others", async () => {
@@ -337,7 +337,7 @@ describe("tamper detection", () => {
 
   it("refuses an edited manifest", async () => {
     const fs = mockFileSystem({ initial: installed() });
-    const edited = serializeManifest("1", { ...files, "core.md": "something else" });
+    const edited = serializeManifest("2", { ...files, "core.md": "something else" });
     fs.disk.set(manifestPath, edited);
     const error = await failure(ensure(fs.rpc));
     expect(error.code).toBe("manifest-invalid");
@@ -362,7 +362,7 @@ describe("read concurrency", () => {
   const manyPath = (name: string) => `${dir}/stages/${name}.md`;
   const manyInstalled = (): Record<string, string> => ({
     ...Object.fromEntries(Object.entries(many).map(([name, text]) => [`${dir}/${name}`, text])),
-    [manifestPath]: serializeManifest("1", many),
+    [manifestPath]: serializeManifest("2", many),
   });
 
   it("verifies a 50-file package with bounded parallel reads and no writes", async () => {
@@ -484,7 +484,7 @@ describe("changes after the preflight", () => {
     expect(result.written).not.toContain(plan);
     expect(result.written.at(-1)).toBe(manifestPath);
     expect(fs.writes).not.toContain(plan);
-    expect(fs.disk.get(manifestPath)).toBe(serializeManifest("1", files));
+    expect(fs.disk.get(manifestPath)).toBe(serializeManifest("2", files));
   });
 
   it("never overwrites a manifest a user created after the preflight", async () => {
@@ -504,7 +504,7 @@ describe("changes after the preflight", () => {
     const fs = mockFileSystem({
       onRead: (path, nth, disk) => {
         if (path === manifestPath && nth === 2)
-          disk.set(manifestPath, serializeManifest("1", files));
+          disk.set(manifestPath, serializeManifest("2", files));
       },
     });
     const result = await ensure(fs.rpc);

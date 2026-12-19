@@ -145,7 +145,7 @@ export interface SddInstaller {
 }
 
 export async function loadSddInstaller(): Promise<SddInstaller> {
-  const [install, protocol] = await Promise.all([import("./install"), import("./protocol")]);
+  const [install, protocol] = await Promise.all([import("./install"), import("./v2")]);
   return {
     files: protocol.SDD_PROTOCOL_FILES,
     ensure: ({ assertCurrent, ...input }) => {
