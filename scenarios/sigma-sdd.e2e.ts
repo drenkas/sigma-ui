@@ -10,17 +10,13 @@ import * as Effect from "effect/Effect";
 import { T3_HOME } from "../e2e.config.ts";
 import { environmentId, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
-// The eight SDD roles in the order the 4x2 grid shows them, with the delegate_task role each one
-// is briefed as (src/sdd/profile.ts).
+// Editable SDD v2 roles in display order.
 const ROLES = [
-  { label: "Analyst", id: "analyst", task: "general" },
-  { label: "Architect", id: "architect", task: "general" },
-  { label: "Planner", id: "planner", task: "general" },
   { label: "Research", id: "research", task: "research" },
   { label: "Workers", id: "workers", task: "implementation" },
   { label: "UI", id: "ui", task: "design" },
-  { label: "QA", id: "qa", task: "test" },
   { label: "Review", id: "review", task: "review" },
+  { label: "Live QA", id: "qa", task: "test" },
 ] as const;
 
 // One distinctive sentence per kind of sent context. Each message carries at most one of them.
@@ -127,28 +123,6 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     await screen.getByRole("button", "Submit message", { exact: true }).waitFor();
   };
 
-  const expectFourByTwo = async () => {
-    const boxes = [];
-    for (const { label } of ROLES) {
-      const box = await role(label).boundingBox();
-      if (!box) throw new Error(`The ${label} role has no box`);
-      boxes.push(box);
-    }
-    const rows = [boxes.slice(0, 4), boxes.slice(4)] as const;
-    for (const row of rows) {
-      row.forEach((box, index) => {
-        expect(Math.abs(box.y - row[0]!.y), "roles in a row share a top").toBeLessThan(3);
-        if (index > 0) expect(box.x, "roles run left to right").toBeGreaterThan(row[index - 1]!.x);
-      });
-    }
-    expect(rows[1][0]!.y, "the second row sits below the first").toBeGreaterThan(
-      rows[0][0]!.y + rows[0][0]!.height / 2,
-    );
-    rows[0].forEach((box, index) =>
-      expect(Math.abs(box.x - rows[1][index]!.x), "columns line up").toBeLessThan(3),
-    );
-  };
-
   /** Picks the first model the open picker offers that the row does not show yet. */
   const pickOtherModel = async () => {
     const picker = screen.getByLabel("Model", { exact: true });
@@ -205,7 +179,6 @@ function studio(screen: Screen, browser: Browser, baseUrl: string, project: stri
     mode,
     send,
     reply,
-    expectFourByTwo,
     pickOtherModel,
     savedProfile,
     installed,
@@ -222,7 +195,7 @@ test(
     await t3.open(thread);
 
     // A new preset starts in rename mode and seeds Workers from the composer's model. Switched to
-    // SDD mode it shows eight roles, and only Workers has a model.
+    // SDD mode it shows five editable roles, and only Workers has a model.
     await ui.open({ timeout: 120_000 });
     await ui.master.tap();
     await screen.getByRole("button", "New preset").tap();
@@ -230,9 +203,13 @@ test(
     await screen.getByLabel("Finish renaming").tap();
     await ui.mode("SDD");
     for (const { label } of ROLES) await ui.role(label).waitFor();
-    await ui.expectFourByTwo();
-    await ui.role("Analyst").tap();
-    await screen.getByLabel("Instructions for Analyst").waitFor();
+    for (const label of ["Analyst", "Architect", "Planner"]) {
+      await expect(ui.role(label)).toHaveCount(0);
+    }
+    await screen.getByText("Claude Mythos 5.2", { exact: true }).waitFor();
+    await ui.role("Live QA").tap();
+    await screen.getByLabel("Instructions for Live QA").waitFor();
+    await app.screenshot("sdd-roles");
 
     await ui.choice("Depth", "Full").tap();
     await ui.choice("Document language", "Українська").tap();
@@ -404,10 +381,8 @@ test(
     const sharedPreset = screen.getByLabel(/^(?:Team|SDD): Shared delivery$/);
     const off = screen.getByLabel("Team delegation off", { exact: true });
     const workerInstructions = screen.getByLabel("Instructions for Workers");
-    const analystInstructions = screen.getByLabel("Instructions for Analyst");
     const fromSdd = "Check assumptions against the existing tests.";
     const fromTeam = "Cite the tests that justify each change.";
-    const sddOnly = "Record open questions in the requirements document.";
     const sddSettingsContext = [
       "depth: full (",
       "write docs/features artifacts in Ukrainian",
@@ -443,9 +418,6 @@ test(
     await ui.autoCommit.tap();
     await ui.role("Workers").tap();
     await workerInstructions.fill(fromSdd);
-    await ui.role("Analyst").tap();
-    await screen.getByRole("switch", "Use Analyst", { exact: true }).tap();
-    await analystInstructions.fill(sddOnly);
     await ui.close();
 
     await t3.open(second);
@@ -463,7 +435,6 @@ test(
         sdd: { depth: "full", artifactLanguage: "uk", autoCommit: false },
         roles: {
           workers: { instructions: fromTeam },
-          analyst: { enabled: true, instructions: sddOnly },
         },
       });
     await ui.close();
@@ -490,14 +461,12 @@ test(
     await expect(ui.autoCommit).toBeChecked({ checked: false });
     await ui.role("Workers").tap();
     await expect(workerInstructions).toHaveValue(fromTeam);
-    await ui.role("Analyst").tap();
-    await expect(analystInstructions).toHaveValue(sddOnly);
     await ui.close();
     await ui.send("Write the spec in the first chat");
     await expect(ui.blocks(SDD_BRIEF)).toHaveCount(1);
     await expect(ui.blocks(TEAM_BRIEF)).toHaveCount(0);
     await expect(ui.blocks(CLEARED)).toHaveCount(0);
-    for (const needle of [fromTeam, sddOnly, ...sddSettingsContext]) {
+    for (const needle of [fromTeam, ...sddSettingsContext]) {
       await expect(ui.blocks(SDD_BRIEF).filter({ hasText: needle }), needle).toHaveCount(1);
     }
     await expect(ui.blocks(fromSdd)).toHaveCount(0);
@@ -536,7 +505,7 @@ test(
     await expect(ui.blocks(CLEARED)).toHaveCount(0);
     await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: fromTeam })).toHaveCount(2);
     await expect(ui.blocks(TEAM_BRIEF).filter({ hasText: updatedInstructions })).toHaveCount(1);
-    for (const needle of [fromSdd, sddOnly, ...sddSettingsContext]) {
+    for (const needle of [fromSdd, ...sddSettingsContext]) {
       await expect(ui.blocks(needle), needle).toHaveCount(0);
     }
   },

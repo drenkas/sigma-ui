@@ -21,8 +21,7 @@ import {
   CheckIcon,
   SearchIcon,
   FileTextIcon,
-  DraftingCompassIcon,
-  RouteIcon,
+  LockIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -51,7 +50,7 @@ import { Textarea } from "../../ui/textarea";
 import { Toggle, ToggleGroup } from "../../ui/toggle-group";
 import { selectActiveCapsule } from "../capsules/capsuleFormat";
 import { useProjectCapsules } from "../capsules/capsules";
-import { SDD_ROLE_IDS, type SddRoleId } from "../sdd/profile";
+import { SDD_V2_ROLE_IDS } from "../sdd/profile";
 import { OrchestrationModeControl, SddSettingsControl } from "../sdd/SddControls";
 import { useWorkspaceTeam } from "../workspace/workspaceContext";
 import {
@@ -65,6 +64,7 @@ import {
   resolveThreadMode,
   resolveThreadProfileId,
   TEAM_ROLE_IDS,
+  type TeamRoleId,
   type TeamMember,
   type TeamMode,
   type TeamProfile,
@@ -84,10 +84,7 @@ import {
   withThreadMode,
 } from "./teams";
 
-const ROLE_ICONS: Record<SddRoleId, typeof SearchIcon> = {
-  analyst: FileTextIcon,
-  architect: DraftingCompassIcon,
-  planner: RouteIcon,
+const ROLE_ICONS: Record<TeamRoleId, typeof SearchIcon> = {
   research: SearchIcon,
   workers: CodeXmlIcon,
   review: ScanEyeIcon,
@@ -95,9 +92,6 @@ const ROLE_ICONS: Record<SddRoleId, typeof SearchIcon> = {
   qa: ListChecksIcon,
 };
 const ROLE_LABELS = {
-  analyst: msg({ context: "SDD role that writes the requirements" })`Analyst`,
-  architect: msg({ context: "SDD role that writes the design" })`Architect`,
-  planner: msg({ context: "SDD role that writes the task plan" })`Planner`,
   research: msg({ context: "team role that searches files and the web, read-only" })`Research`,
   workers: msg({ context: "team role that implements the work" })`Workers`,
   review: msg({ context: "team role that reviews the work" })`Review`,
@@ -160,7 +154,7 @@ export function TeamsControl(props: {
     EMPTY_TEAMS_STORE,
     TeamsStoreSchema,
   );
-  const [roleId, setRoleId] = useState<SddRoleId>("workers");
+  const [roleId, setRoleId] = useState<TeamRoleId>("workers");
   const [renaming, setRenaming] = useState(false);
   // A preset browsed while orchestration is off, tied to its chat so it never shows in another.
   const [browsed, setBrowsed] = useState<{ threadId: ThreadId; id: string } | null>(null);
@@ -430,6 +424,19 @@ export function TeamsControl(props: {
               </p>
             ) : null}
             {profile && sdd ? (
+              <div className="space-y-2 rounded-xl border p-3 text-xs">
+                <LeadRow providers={props.providers} lead={props.lead} />
+                <p className="text-muted-foreground">
+                  <T>The lead handles interviews, architecture and planning. Workers write code and tests.</T>
+                </p>
+                <div className="flex items-center gap-2 border-t pt-2">
+                  <LockIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  <T>Security</T>
+                  <span className="ms-auto font-medium">Claude Mythos 5.2</span>
+                </div>
+              </div>
+            ) : null}
+            {profile && sdd ? (
               <SddSettingsControl
                 settings={profile.sdd}
                 onChange={(settings) => updateProfile({ ...profile, sdd: settings })}
@@ -494,20 +501,20 @@ function TeamProfileEditor(props: {
   providers: ReadonlyArray<ServerProvider>;
   allProviders: ReadonlyArray<ServerProvider>;
   lead: ModelSelection | null;
-  roleId: SddRoleId;
-  onRoleIdChange: (roleId: SddRoleId) => void;
+  roleId: TeamRoleId;
+  onRoleIdChange: (roleId: TeamRoleId) => void;
   onChange: (profile: TeamProfile) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const { profile } = props;
   const sdd = props.mode === "sdd";
-  // SDD shows all eight roles in two rows of four; a Team keeps its five. A role picked in the
-  // other mode falls back to Workers, which both have.
-  const roleIds: ReadonlyArray<SddRoleId> = sdd ? SDD_ROLE_IDS : TEAM_ROLE_IDS;
-  const roleId = roleIds.includes(props.roleId) ? props.roleId : "workers";
+  const roleIds = sdd ? SDD_V2_ROLE_IDS : TEAM_ROLE_IDS;
+  const roleId = props.roleId;
   const role = profile.roles[roleId];
-  const roleLabel = messages(ROLE_LABELS[roleId]);
+  const labelFor = (id: TeamRoleId) =>
+    sdd && id === "qa" ? gt`Live QA` : messages(ROLE_LABELS[id]);
+  const roleLabel = labelFor(roleId);
   const updateRole = (next: TeamRole) => props.onChange(withRole(profile, roleId, next));
 
   const addMember = () => {
@@ -530,7 +537,7 @@ function TeamProfileEditor(props: {
       <div
         role="group"
         aria-label={sdd ? gt`SDD roles` : gt`Team roles`}
-        className={`grid gap-1 rounded-xl bg-muted/60 p-1 ${sdd ? "grid-cols-4" : "grid-cols-5"}`}
+        className="grid grid-cols-5 gap-1 rounded-xl bg-muted/60 p-1"
       >
         {roleIds.map((id) => {
           const active = profile.roles[id].enabled && profile.roles[id].members.length > 0;
@@ -544,7 +551,7 @@ function TeamProfileEditor(props: {
               className="relative flex min-w-0 cursor-pointer flex-col items-center gap-1 rounded-lg px-1 py-2 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs dark:aria-pressed:bg-accent"
             >
               <Icon aria-hidden className="size-4" />
-              <span className="max-w-full truncate">{messages(ROLE_LABELS[id])}</span>
+              <span className="max-w-full truncate">{labelFor(id)}</span>
               {active ? (
                 <span className="absolute end-1.5 top-1 rounded-full text-2xs tabular-nums text-primary">
                   {profile.roles[id].members.length}
@@ -621,9 +628,11 @@ function TeamProfileEditor(props: {
           onChange={(event) => updateRole({ ...role, instructions: event.target.value })}
         />
       </div>
-      <div className="border-t pt-3">
-        <LeadRow providers={props.allProviders} lead={props.lead} />
-      </div>
+      {!sdd ? (
+        <div className="border-t pt-3">
+          <LeadRow providers={props.allProviders} lead={props.lead} />
+        </div>
+      ) : null}
     </div>
   );
 }

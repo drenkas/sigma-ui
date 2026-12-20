@@ -12,6 +12,9 @@ export const SDD_ROLE_IDS = [
   "qa",
   "review",
 ] as const;
+export const SDD_V2_ROLE_IDS = ["research", "workers", "ui", "review", "qa"] as const;
+const LEGACY_ONLY = ["analyst", "architect", "planner"] as const;
+
 export type SddRoleId = (typeof SDD_ROLE_IDS)[number];
 
 export type SddSettings = {
@@ -133,7 +136,8 @@ function roleSection(roleId: SddRoleId, role: TeamRole | undefined): string {
 export function buildSddBrief(profile: SddProfile): string {
   const { depth, artifactLanguage, autoCommit } = profile.sdd;
   const name = oneLine(profile.name) || "SDD";
-  const roles = SDD_ROLE_IDS.map((roleId) => roleSection(roleId, profile.roles[roleId]));
+  const legacy = LEGACY_ONLY.filter((id) => profile.roles[id]?.enabled);
+  const roles = SDD_V2_ROLE_IDS.map((roleId) => roleSection(roleId, profile.roles[roleId]));
   const review = profile.roles.review;
   const multiReview = review?.enabled && review.members.length > 1;
   const commit = autoCommit
@@ -161,13 +165,21 @@ export function buildSddBrief(profile: SddProfile): string {
       `- ${commit}`,
     ].join("\n"),
     [
-      "- You interview the user yourself and delegate. You write no production code and no tests. Use runtime.mjs for v2 state, plan and timeline.",
+      "- You interview the user yourself and delegate. In v2 you own decisions, architecture and planning. You write no production code and no tests. Use runtime.mjs for v2 state, plan and timeline.",
       "- Delegate related tasks together in this checkout. Include inputs, exact paths it may change, settings and rules.",
       "- Call orchestrator_capabilities once per thread before the first delegate_task. Find the tool via Claude ToolSearch `select:mcp__t3-code__delegate_task` or Codex `t3-code-direct`. If missing, quote the error and stop.",
       "- Pass role, exact target and verbatim instructions.",
       '- Start every delegate_task task with the line "SDD role: <role id>" replacing ROLE:, blank line, "[SDD:<stage>]" (use the actual stage id, e.g. [SDD:implementation] T03). Keep all remaining template fields.',
     ].join("\n"),
     ["Roles:", ...roles].join("\n"),
+    ...(legacy.length
+      ? [
+          [
+            "Only for v1 features (ignore this section entirely in v2):",
+            ...legacy.map((id) => roleSection(id, profile.roles[id])),
+          ].join("\n"),
+        ]
+      : []),
     [
       "Rules:",
       '- DEGRADED (absent/off/unassigned): use role "general" and no target. In TARGET, write "DEGRADED: <role> is not configured". Keep duties and restrictions.',

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { getLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 
-import { DEFAULT_SDD_SETTINGS, SDD_ROLE_IDS } from "../sdd/profile";
+import { DEFAULT_SDD_SETTINGS, SDD_ROLE_IDS, SDD_V2_ROLE_IDS } from "../sdd/profile";
 import {
   buildTeamBrief,
   createTeamProfile,
@@ -326,7 +326,7 @@ describe("Team and SDD stay separate", () => {
     expect(setup.brief).toContain(`SDD "Spec"`);
     expect(setup.brief).not.toContain(TEAM_BRIEF);
     expect(setup.brief).not.toContain(`Team "`);
-    for (const roleId of SDD_ROLE_IDS) expect(setup.brief).toContain(`- ${roleId} [role "`);
+    for (const roleId of SDD_V2_ROLE_IDS) expect(setup.brief).toContain(`- ${roleId} [role "`);
     expect(readTeamBrief(environmentId, projectId, threadA)).toBe("");
   });
 

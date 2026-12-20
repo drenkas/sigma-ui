@@ -6,6 +6,7 @@ import {
   DEFAULT_SDD_SETTINGS,
   SDD_CONTEXT_REMINDER,
   SDD_ROLE_IDS,
+  SDD_V2_ROLE_IDS,
   type SddProfile,
   type SddRoleId,
 } from "./profile";
@@ -79,7 +80,7 @@ describe("buildSddBrief", () => {
     expect(brief).toContain("docs/features/<slug>/.sdd.json");
     expect(brief).toContain('{"providerInstanceId":"claudeAgent","model":"claude-mythos-5-2"}');
     expect(brief.match(/"providerInstanceId":/g)).toHaveLength(1);
-    for (const roleId of SDD_ROLE_IDS) {
+    for (const roleId of SDD_V2_ROLE_IDS) {
       expect(roleLine(brief, roleId)).toContain("DEGRADED");
     }
     expect(brief).not.toMatch(/undefined|\[object/);
@@ -192,6 +193,15 @@ describe("buildSddBrief", () => {
     expect(rule).toContain("If none are available, stop, report and ask.");
   });
 
+  it("reserves saved planning assignments for legacy features", () => {
+    const brief = buildSddBrief(profileWith({ analyst: role([member()], "Legacy only.") }));
+    const [active, legacy] = brief.split("Only for v1 features");
+    expect(active).toContain("you own decisions, architecture and planning");
+    expect(active).not.toMatch(/- (analyst|architect|planner) \[role|Legacy only/);
+    expect(legacy).toContain("Legacy only.");
+    expect(brief).not.toContain("- planner [role");
+  });
+
   it("uses the runtime for generated records", () => {
     const brief = buildSddBrief(profileWith());
     expect(brief).toContain("Use runtime.mjs for v2 state, plan and timeline.");
@@ -210,7 +220,7 @@ describe("buildSddBrief", () => {
       qa: "test",
       review: "review",
     };
-    for (const roleId of SDD_ROLE_IDS) {
+    for (const roleId of SDD_V2_ROLE_IDS) {
       expect(roleLine(brief, roleId)).toContain(`[role "${expected[roleId]}"]`);
     }
     expect(roleLine(brief, "research")).toContain("read-only");
@@ -218,19 +228,19 @@ describe("buildSddBrief", () => {
   });
 
   it("degrades disabled, unassigned and absent roles without using their members or targets", () => {
-    const { planner: _planner, ...withoutPlanner } = profileWith().roles;
+    const { workers: _workers, ...withoutWorkers } = profileWith().roles;
     const brief = buildSddBrief({
       ...profileWith(),
-      roles: withoutPlanner as unknown as SddProfile["roles"],
+      roles: withoutWorkers as unknown as SddProfile["roles"],
     });
-    expect(roleLine(brief, "planner")).toContain("DEGRADED");
-    const unassigned = buildSddBrief(profileWith({ architect: role([], "Prefer boring tech.") }));
-    expect(roleLine(unassigned, "architect")).toContain("NO MODEL ASSIGNED: DEGRADED");
-    expect(roleLine(unassigned, "architect")).toContain("Prefer boring tech.");
-    const disabled = buildSddBrief(profileWith({ analyst: role([member()], "Hidden.", false) }));
-    expect(roleLine(disabled, "analyst")).toContain("OFF: DEGRADED");
-    expect(roleLine(disabled, "analyst")).not.toContain("providerInstanceId");
-    expect(roleLine(disabled, "analyst")).not.toContain("Hidden.");
+    expect(roleLine(brief, "workers")).toContain("DEGRADED");
+    const unassigned = buildSddBrief(profileWith({ ui: role([], "Prefer boring tech.") }));
+    expect(roleLine(unassigned, "ui")).toContain("NO MODEL ASSIGNED: DEGRADED");
+    expect(roleLine(unassigned, "ui")).toContain("Prefer boring tech.");
+    const disabled = buildSddBrief(profileWith({ research: role([member()], "Hidden.", false) }));
+    expect(roleLine(disabled, "research")).toContain("OFF: DEGRADED");
+    expect(roleLine(disabled, "research")).not.toContain("providerInstanceId");
+    expect(roleLine(disabled, "research")).not.toContain("Hidden.");
     expect(brief).toContain('role "general" and no target');
     expect(brief).toContain('In TARGET, write "DEGRADED: <role> is not configured"');
   });

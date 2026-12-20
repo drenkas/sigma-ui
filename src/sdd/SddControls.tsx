@@ -40,7 +40,7 @@ const MODE_LABELS = {
 } as const;
 const MODE_DESCRIPTIONS = {
   team: msg`The lead plans and delegates each message to the team.`,
-  sdd: msg`Spec-driven: the lead writes a spec, plans tasks, then delegates and verifies them.`,
+  sdd: msg`The lead records decisions, delegates implementation and verifies the result.`,
 } as const;
 
 const DEPTH_LABELS = {
@@ -210,7 +210,7 @@ export function SddSettingsControl(props: {
           </ToggleGroup>
         </div>
         <p id={languageHintId} className={FIELD_HINT}>
-          <T>Used for the spec, plan and task files. Code and identifiers stay in English.</T>
+          <T>Used for decisions, design, plan and timeline. Code and identifiers stay in English.</T>
         </p>
       </div>
 

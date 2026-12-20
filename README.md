@@ -144,7 +144,7 @@ The **Team**, **SDD** or **Off** choice is local to the chat. Each chat starts w
 
 A preset’s roles, members, effort and instructions, and the SDD depth, document language and auto-commit settings, stay shared. Changing them affects every chat that uses the preset.
 
-SDD adds the roles **Analyst**, **Architect** and **Planner** to **Research**, **Workers**, **UI**, **QA** and **Review**. A role with no model, or switched off, runs as a fresh delegate with no model preference and is marked degraded.
+SDD v2 shows the composer’s **Lead** and the locked **Security** model (Claude Mythos 5.2). Configure **Research**, **Workers**, **UI**, **Review** and **Live QA** in the shared preset. Live QA uses Team’s QA assignments. A disabled or empty delegate role runs without a model preference and is marked degraded. Saved Analyst, Architect and Planner assignments apply only to v1 features.
 
 New features follow **Discovery & interview → Architecture → Planning → Implementation → Code review → Security → Live QA**. The lead interviews, plans, delegates and checks results. Workers own code, regression tests and fixes in coherent slices. One independent reviewer normally checks the complete diff. Additional reviewers cover distinct risks. Rechecks focus on the affected findings and dependencies.
 
