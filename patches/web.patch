@@ -120,17 +120,19 @@ index c7a76338040dbb82b934eadc26a791c8c4f914d2..505fc45fa3f940b949840ad928d5d265
    using _environment = installFakeEnvironment([thread], {
 
 diff --git a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
-index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..00c12c4c8bbce6128b8d52dfbeaefc789b12e847 100644
+index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..0de85d99dd329d46eb34333c6d166607d71cb763 100644
 --- a/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.handoffCompaction.browser.test.tsx
-@@ -1,13 +1,17 @@
+@@ -1,13 +1,20 @@
  import { createMemoryHistory } from "@tanstack/react-router";
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
  import {
 +  ORCHESTRATION_V2_WS_METHODS,
    ProviderDriverKind,
    ProviderInstanceId,
    ProviderThreadId,
 +  TurnItemId,
++  WS_METHODS,
 +  type OrchestrationV2Command,
    type OrchestrationV2ProviderThread,
  } from "@t3tools/contracts";
@@ -138,26 +140,35 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..00c12c4c8bbce6128b8d52dfbeaefc78
  import type * as Context from "effect/Context";
  import * as DateTime from "effect/DateTime";
 +import * as Effect from "effect/Effect";
++import { Atom } from "effect/reactivity";
  import { expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  
-@@ -15,10 +19,15 @@ import { AppRoot } from "~/AppRoot";
+@@ -15,15 +22,23 @@ import { AppRoot } from "~/AppRoot";
  // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
  // takes 6-11s; importing it here keeps that out of the test's timeout.
  import "~/components/ChatView";
 +import * as capsules from "~/components/sigma/capsules/capsules";
-+import { withSigmaContext } from "~/components/sigma/context";
++import { splitSigmaContext, withSigmaContext } from "~/components/sigma/context";
 +import * as sddSend from "~/components/sigma/sdd/send";
 +import * as teams from "~/components/sigma/teams/teams";
  import { __setClientSettingsForTests } from "~/hooks/useSettings";
  import { getRouter } from "~/router";
++import { appAtomRegistry } from "~/rpc/atomRegistry";
++import { environmentThreadDetails } from "~/state/threads";
  import {
    CLAUDE_PROVIDER,
 +  answerRpc,
    CODEX_PROVIDER,
    ENVIRONMENT_ID,
    dispatchedCommands,
-@@ -42,6 +51,9 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+   installFakeEnvironment,
+   threadWithHistory,
++  updateFakeThread,
+   type FakeDriver,
+ } from "../../test/fakeEnvironment";
+ import { render } from "../../test/render";
+@@ -42,6 +57,9 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
    ...(await original()),
    trackRpcRequestSent: () => {},
  }));
@@ -167,7 +178,7 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..00c12c4c8bbce6128b8d52dfbeaefc78
  
  const CLAUDE = ProviderInstanceId.make("claudeAgent");
  const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
-@@ -123,3 +135,361 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
+@@ -123,3 +141,695 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
    await vi.waitFor(() => expect(messages()).toContainEqual(sent));
    expect(messages()).toEqual([sent]);
  });
@@ -427,6 +438,340 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..00c12c4c8bbce6128b8d52dfbeaefc78
 +);
 +
 +it.each([
++  "unchanged",
++  "changed",
++  "compacted",
++  "gap after setup",
++  "gap before setup",
++  "pending steer",
++  "queued command",
++  "unconfirmed",
++  "outgoing provider changes",
++  "notification during upload",
++  "run ends during upload",
++  "queued conflict during upload",
++  "compaction during upload",
++  "setup changes during upload",
++  "draft edited during upload",
++] as const)(
++  "dispatches the expected SDD setup when queueing during an active run: %s",
++  async (kind) => {
++    const original = threadWithHistory(`sdd-active-queue-${kind.replaceAll(" ", "-")}`, 1);
++    const active = {
++      ...original.runs[0]!,
++      providerInstanceId:
++        kind === "outgoing provider changes"
++          ? CLAUDE
++          : ProviderInstanceId.make(CODEX_PROVIDER.instanceId),
++      providerThreadId: ProviderThreadId.make("sdd-active-conversation"),
++    };
++    const first = original.items.find((item) => item.type === "user_message")!;
++    const brief = "The current SDD setup";
++    const full = (text: string, setup = brief) =>
++      withSigmaContext(text, [], setup, undefined, true);
++    const readAt = DateTime.makeUnsafe("2026-03-17T19:12:26.000Z");
++    const later = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
++    const start = {
++      ...first,
++      text:
++        kind === "gap before setup"
++          ? "Start"
++          : full("Start", kind === "changed" ? "Previous SDD setup" : brief),
++      completedAt: kind === "unconfirmed" ? null : readAt,
++    };
++    const next = threadWithHistory("sdd-waiting", 1);
++    const [waiting] = next.runs;
++    const pending = {
++      ...next.items.find((item) => item.type === "user_message")!,
++      threadId: original.id,
++      runId: kind === "pending steer" ? active!.id : waiting!.id,
++      inputIntent:
++        kind === "pending steer" ? ("promoted_queued_to_steer" as const) : ("queued_turn" as const),
++      text: kind === "pending steer" ? full("Pending", "Competing SDD setup") : "/compact",
++      status: "pending" as const,
++      completedAt: null,
++    };
++    const asMessage = (item: typeof first) => ({
++      ...item,
++      id: item.messageId,
++      role: "user" as const,
++      streaming: false,
++      createdAt: readAt,
++    });
++    const compaction = {
++      ...first,
++      id: TurnItemId.make("sdd-active-compaction"),
++      ordinal: 3,
++      type: "compaction" as const,
++      driver: null,
++      completedAt: later,
++      updatedAt: later,
++    };
++    const hasGap = kind === "gap after setup" || kind === "gap before setup";
++    const latestSetup = {
++      ...pending,
++      runId: active.id,
++      ordinal: 100,
++      inputIntent: "steer" as const,
++      text: full("Later steer"),
++      status: "completed" as const,
++      completedAt: later,
++    };
++    const thread = {
++      ...original,
++      runs: [
++        { ...active, status: "running" as const, completedAt: null },
++        ...(kind === "queued command"
++          ? [{ ...waiting!, threadId: original.id, status: "queued" as const, queuePosition: 1 }]
++          : []),
++      ],
++      items: [
++        start,
++        ...original.items.slice(1).map((item) => (hasGap ? { ...item, ordinal: 99 } : item)),
++        ...(kind === "gap before setup" ? [latestSetup] : []),
++        ...(kind === "pending steer" || kind === "queued command" ? [pending] : []),
++        ...(kind === "compacted" ? [compaction] : []),
++      ],
++      messages: [
++        asMessage(start),
++        ...(kind === "gap before setup" ? [asMessage(latestSetup)] : []),
++        ...(kind === "pending steer" || kind === "queued command" ? [asMessage(pending)] : []),
++      ],
++    };
++    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
++    const historyAtom = environmentThreadDetails.historyAtom;
++    const seam = thread.items.find((item) => item.ordinal === 99);
++    const detachedHistory = seam
++      ? Atom.map(historyAtom(threadRef), (history) => ({
++          ...history,
++          gaps: [
++            {
++              cursor: "detached-prompt-gap",
++              seamItemId: seam.id,
++              afterOrdinal: start.ordinal,
++              ordinal: seam.ordinal,
++            },
++          ],
++        }))
++      : undefined;
++    using _historyGap = detachedHistory
++      ? vi.spyOn(environmentThreadDetails, "historyAtom").mockImplementation((ref) =>
++          ref.environmentId === threadRef.environmentId && ref.threadId === threadRef.threadId
++            ? detachedHistory
++            : historyAtom(ref),
++        )
++      : undefined;
++    using _environment = installFakeEnvironment([thread], {
++      acceptCommands: true,
++      providers: [
++        {
++          ...CODEX_PROVIDER,
++          models: CODEX_PROVIDER.models.map((model) => ({ ...model, supportsAudioInput: true })),
++        },
++      ],
++    });
++    using sddSetup = vi.spyOn(teams, "readTeamSetup").mockReturnValue({ brief, sdd: true });
++    using _install = vi
++      .spyOn(sddSend, "installSddProtocolWatched")
++      .mockResolvedValue({ kind: "ready" });
++    using _verifyVoice = answerRpc(WS_METHODS.assetsCreateUrl, () =>
++      Effect.succeed({ relativeUrl: "/voice-upload", expiresAt: 0 }),
++    );
++    using _mintVoice = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
++      Effect.succeed({ attachmentId: "voice-upload", relativeUrl: "/upload", expiresAt: 0 }),
++    );
++    using _uploadStatus = vi.spyOn(XMLHttpRequest.prototype, "status", "get").mockReturnValue(200);
++    const racesUpload = kind.endsWith("during upload");
++    const usesVoice = racesUpload || kind === "unchanged" || kind === "changed";
++    const upload = Promise.withResolvers<XMLHttpRequest>();
++    using _upload = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
++      this: XMLHttpRequest,
++    ) {
++      if (racesUpload) upload.resolve(this);
++      else queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
++    });
++    __setClientSettingsForTests({
++      ...DEFAULT_CLIENT_SETTINGS,
++      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++      followUpBehavior: "queue",
++    });
++    const router = getRouter(
++      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++    );
++    await router.load();
++    await using _app = await render(<AppRoot router={router} />, { router: false });
++    await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
++    if (hasGap) {
++      const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
++      await vi.waitFor(() =>
++        expect(appAtomRegistry.get(environmentThreadDetails.historyAtom(ref)).gaps).toEqual([
++          expect.objectContaining({ afterOrdinal: start.ordinal, ordinal: 99 }),
++        ]),
++      );
++    }
++    const editor = page.getByTestId("composer-editor");
++    await userEvent.type(editor, "Follow-up");
++    if (usesVoice) {
++      const recording = new File([new Uint8Array(32_044)], "recording-1700000000000.wav", {
++        type: "audio/wav",
++      });
++      const clipboardData = new DataTransfer();
++      clipboardData.items.add(recording);
++      editor
++        .element()
++        .dispatchEvent(
++          new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
++        );
++    }
++    await userEvent.keyboard("{Enter}");
++    if (racesUpload) {
++      const request = await upload.promise;
++      if (kind === "setup changes during upload") {
++        sddSetup.mockReturnValue({ brief: "Changed after send", sdd: true });
++      } else if (kind === "draft edited during upload") {
++        await userEvent.type(editor, "New draft");
++      } else {
++        const notice = {
++          ...asMessage(pending),
++          text: "Delegated work completed",
++          notification: {
++            source: { kind: "background_task" as const },
++            outcome: "completed" as const,
++            summary: "Delegated work completed",
++          },
++        };
++        updateFakeThread({
++          ...thread,
++          runs:
++            kind === "run ends during upload"
++              ? [{ ...active, status: "completed", completedAt: later }]
++              : kind === "queued conflict during upload"
++                ? [
++                    ...thread.runs,
++                    { ...waiting!, threadId: thread.id, status: "queued", queuePosition: 1 },
++                  ]
++                : thread.runs,
++          items:
++            kind === "compaction during upload"
++              ? [...thread.items, compaction]
++              : kind === "queued conflict during upload"
++                ? [...thread.items, pending]
++                : thread.items,
++          messages:
++            kind === "notification during upload"
++              ? [...thread.messages, notice]
++              : kind === "queued conflict during upload"
++                ? [...thread.messages, asMessage(pending)]
++                : thread.messages,
++        });
++        if (kind === "run ends during upload") {
++          await expect
++            .element(page.getByRole("button", { name: "Stop generation" }))
++            .not.toBeInTheDocument();
++        } else {
++          // Wait for the stream to update the same projection the send reads.
++          const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
++          await vi.waitFor(() => {
++            const projection = appAtomRegistry.get(
++              environmentThreadDetails.threadAtom(ref),
++            )?.projection;
++            expect(
++              kind === "compaction during upload"
++                ? projection?.turnItems.some((item) => item.id === compaction.id)
++                : kind === "queued conflict during upload"
++                  ? projection?.runs.some((run) => run.id === waiting!.id)
++                  : projection?.messages.some((message) => message.id === notice.id),
++            ).toBe(true);
++          });
++        }
++      }
++      request.dispatchEvent(new ProgressEvent("load"));
++    }
++    if (kind === "setup changes during upload") {
++      await expect
++        .element(
++          page.getByText("Draft changed while preparing this message. Review it and send again."),
++        )
++        .toBeVisible();
++      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
++        [],
++      );
++      return;
++    }
++    const bare =
++      kind === "unchanged" ||
++      kind === "gap before setup" ||
++      kind === "notification during upload" ||
++      kind === "run ends during upload" ||
++      kind === "draft edited during upload";
++    await vi.waitFor(() =>
++      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
++        [
++          expect.objectContaining({
++            dispatchMode: { type: "queue_after_active" },
++            attachments: usesVoice
++              ? [
++                  expect.objectContaining({
++                    type: "file",
++                    id: "voice-upload",
++                    mimeType: "audio/wav",
++                  }),
++                ]
++              : [],
++          }),
++        ],
++      ),
++    );
++    const command = dispatchedCommands().find((one) => one.type === "message.dispatch")!;
++    const { text, context } = splitSigmaContext(command.text);
++    expect(command.modelSelection?.instanceId).toBe(CODEX_PROVIDER.instanceId);
++    expect(text).toEqual(
++      usesVoice
++        ? expect.stringMatching(
++            /^Follow-up \[recording-1700000000000\.wav\]\(t3-context:\/\/v1\/file\/[^)\s]+\)$/,
++          )
++        : "Follow-up",
++    );
++    expect(context).toBe(bare ? null : splitSigmaContext(full("Follow-up")).context);
++    if (kind === "draft edited during upload") {
++      await expect.element(editor).toHaveTextContent("New draft");
++    }
++    if (kind === "unchanged") {
++      // Acknowledge the queued WAV on the fake socket while the active provider is reattaching.
++      // The queue control can promote into a starting turn before the provider attaches.
++      const queued = {
++        ...waiting!,
++        threadId: thread.id,
++        status: "queued" as const,
++        queuePosition: 1,
++      };
++      const queuedInput = {
++        ...pending,
++        messageId: command.messageId,
++        text: command.text,
++        attachments: command.attachments,
++      };
++      updateFakeThread({
++        ...thread,
++        runs: [
++          { ...active!, status: "starting", completedAt: null },
++          { ...queued, userMessageId: command.messageId },
++        ],
++        items: [...thread.items, queuedInput],
++        messages: [...thread.messages, asMessage(queuedInput)],
++      });
++      await page.getByRole("button", { name: "Send now" }).click();
++      expect(
++        dispatchedCommands().filter((one) => one.type === "queued-message.promote-to-steer"),
++      ).toEqual([expect.objectContaining({ queuedRunId: queued.id, targetRunId: active!.id })]);
++      expect(dispatchedCommands().filter((one) => one.type === "message.dispatch")).toEqual([
++        command,
++      ]);
++    }
++  },
++);
++
++it.each([
 +  "Off after a cancelled clear",
 +  "Team after a cancelled setup",
 +  "Team already read",
@@ -529,7 +874,6 @@ index 9b1d19e5d5b2175ca0e53e62770e7fd22e543c02..00c12c4c8bbce6128b8d52dfbeaefc78
 +    );
 +  if (kind === "Team after a cancelled setup") expect(sent()[0]).toContain("Review team B");
 +});
-
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..178c8c6893c38e86230c08faa12c5bf93ad3d672 100644
 --- a/apps/web/src/components/ChatView.tsx
@@ -1038,7 +1382,7 @@ index 474df488a6c6b69a0eb61bb4b1eb95c696112c3c..41f3573822746fbb7be1baace5b97e71
      iconOnlyBlockWidths: widths.map((width) => width.iconOnly),
      overflowWidth: overflow ? elementOuterWidth(overflow) : 0,
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd3fbf9471 100644
+index 6fde79abf0ac3851452c705746d35768d4aa1446..44fea37e0ac170cf1cfc2a7138138c0459b86dbb 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -1,4 +1,6 @@
@@ -1293,7 +1637,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
      const sendSnapshot = snapshotComposerSend({
        prompt: promptForSend,
        images: composerImages,
-@@ -1035,6 +1245,117 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1035,6 +1245,160 @@ export function useComposerSend(input: ComposerSendInput) {
        environmentContexts: composerEnvironmentContextsSnapshot,
        messageText: messageTextForSend,
      } = sendSnapshot;
@@ -1308,19 +1652,25 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
 +        input.previousMessages.some(
 +          (message) => message.role === "user" && splitSigmaContext(message.text).context !== null,
 +        ));
++    const sigmaThreadRef = scopeThreadRef(environmentId, threadIdForSend);
 +    const readSigmaProjection = () =>
 +      reuseSigmaHistory && isServerThread && sigmaInUse
-+        ? appAtomRegistry.get(
-+            environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, threadIdForSend)),
-+          )?.projection
++        ? appAtomRegistry.get(environmentThreadDetails.threadAtom(sigmaThreadRef))?.projection
 +        : undefined;
 +    const sigmaProjection = readSigmaProjection();
-+    // SDD, Team and Off omit or detach a setup only after messages the provider has read. A send
-+    // that queues, or follows a steer not yet read, can be moved ahead or read first, so it carries
-+    // its whole setup and checks the rest only for what to detach. Without the projection SDD sends
-+    // in full; Team and Off see the thread's messages but leave nothing out.
++    // Omit a setup only against confirmed provider input. Queued sends normally carry the full
++    // setup. SDD can reuse the provider's setup when there is no competing input.
 +    let sigmaQueues = false;
-+    const readSigmaHistory = (projection: ReturnType<typeof readSigmaProjection>) => {
++    let reuseQueuedSddSetup = false;
++    type ReusedSddRun = NonNullable<ReturnType<typeof sddSendHistory>["reuseRun"]>;
++    let queuedSddRun: ReusedSddRun | undefined;
++    const readSigmaHistory = (
++      projection: ReturnType<typeof readSigmaProjection>,
++    ): {
++      messages: typeof input.previousMessages;
++      selfContained: boolean;
++      reuseRun?: ReusedSddRun | undefined;
++    } => {
 +      if (!reuseSigmaHistory) return { messages: [], selfContained: false };
 +      if (projection === undefined) {
 +        return {
@@ -1328,11 +1678,25 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
 +          selfContained: sigmaQueues || (sigmaInUse && !setup.sdd),
 +        };
 +      }
-+      return sddSendHistory(projection, sigmaQueues);
++      return sddSendHistory(
++        projection,
++        sigmaQueues,
++        reuseQueuedSddSetup
++          ? {
++              providerInstanceId: ctxSelectedModelSelection.instanceId,
++              ...(queuedSddRun === undefined ? {} : { previousRun: queuedSddRun }),
++            }
++          : undefined,
++      );
 +    };
 +    let sigmaHistory = readSigmaHistory(sigmaProjection);
 +    const readSddCompacted = (projection: ReturnType<typeof readSigmaProjection>) =>
-+      setup.sdd && projection !== undefined && sddCompactedSinceBrief(projection);
++      setup.sdd &&
++      projection !== undefined &&
++      sddCompactedSinceBrief(
++        projection,
++        appAtomRegistry.get(environmentThreadDetails.historyAtom(sigmaThreadRef)).gaps,
++      );
 +    const forceSddRefresh = readSddCompacted(sigmaProjection);
 +    const renderSigmaPrompt = (
 +      team: typeof setup,
@@ -1352,7 +1716,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
 +        history.selfContained,
 +      );
 +    let promptWithContext = carriesSigma ? renderSigmaPrompt(setup, capsule?.brief) : sigmaText;
-+    const readSigmaSendError = () => {
++    const readSigmaSendError = (canUpgradeQueuedPrompt = true) => {
 +      if (!carriesSigma) return null;
 +      const targetError = readSigmaTargetError();
 +      if (targetError !== null) return targetError;
@@ -1369,16 +1733,39 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
 +      const latestSetup = readSetup(latestCapsule);
 +      const liveProjection = readSigmaProjection();
 +      const liveHistory =
-+        liveProjection === undefined ? sigmaHistory : readSigmaHistory(liveProjection);
++        liveProjection === undefined && !reuseQueuedSddSetup
++          ? sigmaHistory
++          : readSigmaHistory(liveProjection);
 +      const liveForceRefresh = forceSddRefresh || readSddCompacted(liveProjection);
-+      return capsuleUnchanged &&
++      const unchanged =
++        capsuleUnchanged &&
 +        (sddSetupUnchanged(setup, latestSetup) ||
 +          renderSigmaPrompt(latestSetup, capsule?.brief, sigmaHistory, true) ===
-+            renderSigmaPrompt(setup, capsule?.brief, sigmaHistory, true)) &&
-+        renderSigmaPrompt(latestSetup, capsule?.brief, liveHistory, liveForceRefresh) ===
-+          promptWithContext
-+        ? null
-+        : m(msg("Draft changed while preparing this message. Review it and send again."));
++            renderSigmaPrompt(setup, capsule?.brief, sigmaHistory, true));
++      const draftChanged = m(
++        msg("Draft changed while preparing this message. Review it and send again."),
++      );
++      if (!unchanged) return draftChanged;
++      const latestPrompt = renderSigmaPrompt(
++        latestSetup,
++        capsule?.brief,
++        liveHistory,
++        liveForceRefresh,
++      );
++      if (latestPrompt === promptWithContext) return null;
++      if (reuseQueuedSddSetup) {
++        if (!canUpgradeQueuedPrompt) {
++          return m(
++            msg("Conversation changed while preparing this message. Review it and send again."),
++          );
++        }
++        // The text and setup are still the ones the user sent. Carry them in full once
++        // the conversation can no longer be trusted to supply them.
++        promptWithContext = latestPrompt;
++        reuseQueuedSddSetup = false;
++        return null;
++      }
++      return draftChanged;
 +    };
 +    const stopIfSigmaSendChanged = () => {
 +      const error = readSigmaSendError();
@@ -1411,7 +1798,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
      // Until Git status loads the folder counts as a repository, which would refuse a plain
      // folder's worktree send for want of a base branch, so ask once before deciding.
      let projectIsGitRepo = knownIsGitRepo ?? true;
-@@ -1055,6 +1376,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1055,6 +1419,7 @@ export function useComposerSend(input: ComposerSendInput) {
        }).finally(() => {
          sendInFlightRef.current = false;
        });
@@ -1419,21 +1806,33 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
        if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
          projectIsGitRepo = false;
        }
-@@ -1094,6 +1416,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1094,6 +1459,25 @@ export function useComposerSend(input: ComposerSendInput) {
        dispatchMode,
        freshContext: freshArm !== undefined,
      });
 +    if (shouldQueueBehindActiveRun) {
-+      // A message that queues, including one behind its own /compact before the result can be
-+      // projected, can be moved ahead of the others: it cannot rely on what runs first.
 +      sigmaQueues = true;
-+      sigmaHistory = readSigmaHistory(readSigmaProjection());
-+      promptWithContext = carriesSigma ? renderSigmaPrompt(setup, capsule?.brief) : sigmaText;
++      // The local plan knows about /compact before it appears in the thread projection.
++      reuseQueuedSddSetup = setup.sdd && !compactBeforeSend && !sendQueuesBehindSetup;
++      const liveProjection = readSigmaProjection();
++      const history = readSigmaHistory(liveProjection);
++      queuedSddRun = history.reuseRun;
++      sigmaHistory = history;
++      promptWithContext = carriesSigma
++        ? renderSigmaPrompt(
++            setup,
++            capsule?.brief,
++            sigmaHistory,
++            forceSddRefresh || readSddCompacted(liveProjection),
++          )
++        : sigmaText;
++      // Once prepared in full, keep that choice for the remaining send checks.
++      reuseQueuedSddSetup &&= promptWithContext === sigmaText;
 +    }
      if (missingWorktreeBaseBranch) {
        setThreadError(
          threadIdForSend,
-@@ -1129,6 +1458,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1129,6 +1513,7 @@ export function useComposerSend(input: ComposerSendInput) {
          if (showsWait && isCurrentRouteThread()) resetLocalDispatch();
        });
        if (layoutApproval.status === "cancelled") return;
@@ -1441,16 +1840,30 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
        if (layoutApproval.status === "blocked") {
          setThreadError(threadIdForSend, layoutApproval.message);
          return;
-@@ -1172,7 +1502,7 @@ export function useComposerSend(input: ComposerSendInput) {
-       model: ctxSelectedModel,
-       models: ctxSelectedProviderModels,
-       effort: ctxSelectedPromptEffort,
+@@ -1167,13 +1552,15 @@ export function useComposerSend(input: ComposerSendInput) {
+     );
+     const messageIdForSend = newMessageId();
+     const messageCreatedAt = new Date().toISOString();
+-    const outgoingMessageText = formatOutgoingPrompt({
+-      provider: ctxSelectedProvider,
+-      model: ctxSelectedModel,
+-      models: ctxSelectedProviderModels,
+-      effort: ctxSelectedPromptEffort,
 -      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
-+      text: promptWithContext,
-     });
+-    });
++    const formatSigmaPrompt = () =>
++      formatOutgoingPrompt({
++        provider: ctxSelectedProvider,
++        model: ctxSelectedModel,
++        models: ctxSelectedProviderModels,
++        effort: ctxSelectedPromptEffort,
++        text: promptWithContext,
++      });
++    const outgoingMessageText = formatSigmaPrompt();
      if (
        isCurrentRouteThread() &&
-@@ -1188,7 +1518,7 @@ export function useComposerSend(input: ComposerSendInput) {
+       composerRef.current?.validateProviderInput(outgoingMessageText) === false
+@@ -1188,7 +1575,7 @@ export function useComposerSend(input: ComposerSendInput) {
      for (const resolved of resolveMultipleModelTargets({
        selections: multipleModelSelections ?? [],
        providerInstanceEntries,
@@ -1459,7 +1872,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
      })) {
        if ("error" in resolved) {
          setThreadError(threadIdForSend, resolved.error);
-@@ -1202,6 +1532,68 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1202,6 +1589,68 @@ export function useComposerSend(input: ComposerSendInput) {
        multipleTargets.push(resolved);
      }
  
@@ -1528,7 +1941,19 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
      const draftBeforePreparation = useComposerDraftStore
        .getState()
        .getComposerDraft(composerDraftTarget);
-@@ -1247,11 +1639,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1209,7 +1658,10 @@ export function useComposerSend(input: ComposerSendInput) {
+       if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
+         return true;
+       const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+-      return composerDraftContentChanged(draftBeforePreparation, draft);
++      return (
++        composerDraftContentChanged(draftBeforePreparation, draft) ||
++        (sigmaQueues && setup.sdd && composerSendSettingsChanged(draftBeforePreparation, draft))
++      );
+     };
+     sendInFlightRef.current = true;
+     const sendGeneration = ++composerSendGenerationRef.current;
+@@ -1247,11 +1699,13 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      const attachmentCapabilitiesBeforeDispatch = readLiveAttachmentCapabilities();
@@ -1544,7 +1969,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
        );
        setDockedDraftHeroThreadKey((currentThreadKey) =>
          currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1284,11 +1678,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1284,11 +1738,13 @@ export function useComposerSend(input: ComposerSendInput) {
          images: composerAttachmentsSnapshot,
          draftTarget: composerDraftTarget,
        });
@@ -1560,7 +1985,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
          );
          setDockedDraftHeroThreadKey((currentThreadKey) =>
            currentThreadKey === activeThreadKey ? null : currentThreadKey,
-@@ -1441,6 +1837,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1441,6 +1897,13 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
@@ -1574,7 +1999,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
      if (sendQueuesBehindSetup) {
        setSetupQueueSendThreadKey(activeThreadKey);
      } else if (isCurrentRouteThread()) {
-@@ -1474,8 +1877,14 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1474,8 +1937,14 @@ export function useComposerSend(input: ComposerSendInput) {
          targets: multipleTargets,
          sendSnapshot,
          createdAt: messageCreatedAt,
@@ -1590,24 +2015,25 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
          readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
          buildOutgoingMessageContext,
          isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
-@@ -1548,6 +1957,16 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1548,6 +2017,17 @@ export function useComposerSend(input: ComposerSendInput) {
      );
  
      let failure: AtomCommandResult<unknown, unknown> | null = null;
 +    let blockedBeforeDispatch = false;
 +    const readSigmaDispatchError = () => {
-+      const error = readSigmaSendError();
++      const error = readSigmaSendError(false);
 +      if (error !== null) blockedBeforeDispatch = true;
 +      return error;
 +    };
 +    const sigmaDispatchFailure = () => {
-+      const error = readSigmaDispatchError();
++      const error = readSigmaSendError();
++      if (error !== null) blockedBeforeDispatch = true;
 +      return error === null ? null : AsyncResult.failure(Cause.die(new Error(error)));
 +    };
  
      if (failure === null && isServerThread) {
        const settingsResult = await persistThreadSettingsForNextTurn({
-@@ -1582,11 +2001,13 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1582,11 +2062,13 @@ export function useComposerSend(input: ComposerSendInput) {
          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
            handleNewThreadInActiveProject)
          : null;
@@ -1621,7 +2047,7 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
            message: {
              messageId: newMessageId(),
              role: "user",
-@@ -1604,6 +2025,15 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1604,6 +2086,27 @@ export function useComposerSend(input: ComposerSendInput) {
        }
      }
  
@@ -1634,10 +2060,22 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
 +      if (refreshed._tag === "Failure") failure = sigmaDispatchFailure() ?? refreshed;
 +    }
 +    failure ??= sigmaDispatchFailure();
++    const finalOutgoingMessageText = formatSigmaPrompt();
++    if (
++      failure === null &&
++      finalOutgoingMessageText !== outgoingMessageText &&
++      isCurrentRouteThread() &&
++      composerRef.current?.validateProviderInput(finalOutgoingMessageText) === false
++    ) {
++      blockedBeforeDispatch = true;
++      failure = AsyncResult.failure(
++        Cause.die(new Error(m(msg("Review the message and send again.")))),
++      );
++    }
      let backgroundDraftOpened = false;
      let turnStartSucceeded = false;
      if (failure === null && turnAttachmentsResult._tag === "Success") {
-@@ -1660,6 +2090,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1660,12 +2163,13 @@ export function useComposerSend(input: ComposerSendInput) {
          environmentId,
          input: {
            threadId: threadIdForSend,
@@ -1645,7 +2083,14 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
            message: {
              messageId: messageIdForSend,
              role: "user",
-@@ -1766,7 +2197,14 @@ export function useComposerSend(input: ComposerSendInput) {
+             attachments: turnAttachmentsResult.value,
+             ...withMessageContext({
+-              text: outgoingMessageText,
++              text: finalOutgoingMessageText,
+               context: buildOutgoingMessageContext(
+                 boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
+               ),
+@@ -1766,7 +2270,14 @@ export function useComposerSend(input: ComposerSendInput) {
      }
  
      if (failure !== null) {
@@ -1661,7 +2106,6 @@ index 6fde79abf0ac3851452c705746d35768d4aa1446..58de57be629e8ddd8f212c4e4eb76ccd
          const failureError = squashAtomCommandFailure(failure);
          restoreFailedDraftThread(
            draftId,
-
 diff --git a/apps/web/src/components/chat/useMultipleModelSend.ts b/apps/web/src/components/chat/useMultipleModelSend.ts
 index d0fc3102b4000f87feedaf5bf8d37c8237e4cac8..88978f610eb349040b81c0f2ab4879b2cee6ac32 100644
 --- a/apps/web/src/components/chat/useMultipleModelSend.ts
@@ -1825,7 +2269,7 @@ index dd666e58905de41960fb3ee9107812ed2865ae55..8dd2f1f25d653bd04e9b7b2fe39f6426
                <form
                  className="flex shrink-0 items-center gap-1"
 diff --git a/apps/web/test/fakeEnvironment.ts b/apps/web/test/fakeEnvironment.ts
-index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..cef365849691f32a63f9a4cf451013c2b3266dce 100644
+index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..330e72ca235ce73f116579f99f4e9a6571342ed5 100644
 --- a/apps/web/test/fakeEnvironment.ts
 +++ b/apps/web/test/fakeEnvironment.ts
 @@ -254,6 +254,7 @@ export interface FakeThread {
@@ -1845,6 +2289,29 @@ index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..cef365849691f32a63f9a4cf451013c2
      plans: [],
      turnItems: [...thread.items],
      checkpointScopes: [],
+@@ -689,6 +690,22 @@ export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
+   return dispatched;
+ }
+ 
++export function updateFakeThread(thread: FakeThread) {
++  threads = threads.map((existing) => (existing.id === thread.id ? thread : existing));
++  publishSnapshots();
++  const subscriber = threadSubscribers.get(thread.id);
++  if (subscriber) {
++    sequence += 1;
++    Effect.runSync(
++      Queue.offer(subscriber, {
++        kind: "snapshot",
++        snapshotSequence: sequence,
++        projection: projectionOf(thread),
++      }),
++    );
++  }
++}
++
+ /** Answers one RPC method with `handler` until disposed. */
+ export function answerRpc(method: string, handler: (input: never) => unknown): Disposable {
+   const previous = handlers[method];
 diff --git a/packages/client-runtime/src/errors/orchestration.ts b/packages/client-runtime/src/errors/orchestration.ts
 --- a/packages/client-runtime/src/errors/orchestration.ts
 +++ b/packages/client-runtime/src/errors/orchestration.ts

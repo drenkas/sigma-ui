@@ -19,13 +19,17 @@ interface Sent {
   readonly id: string;
   readonly text: string;
   readonly intent?: Intent;
-  readonly status?: "completed" | "pending" | "failed";
+  readonly status?: "completed" | "pending" | "failed" | "cancelled" | "interrupted";
   /** When the user typed it: a steer keeps this, a queued message has none until it runs. */
   readonly startedAt?: number | null;
   /** When the provider read it. */
   readonly completedAt?: number | null;
+  readonly updatedAt?: number;
   readonly runId?: string | null;
   readonly ordinal?: number;
+  readonly notification?: true;
+  readonly delegatedCompletion?: true;
+  readonly withoutItem?: true;
 }
 
 interface Compaction {
@@ -44,6 +48,11 @@ interface Run {
   readonly userMessageId?: string;
   readonly queuePosition?: number | null;
   readonly ordinal?: number;
+  readonly providerThreadId?: string;
+  readonly providerInstanceId?: string;
+  readonly startedAt?: DateTime.Utc | null;
+  readonly completedAt?: DateTime.Utc | null;
+  readonly freshContext?: true;
 }
 
 function projection(
@@ -53,20 +62,30 @@ function projection(
 ): Projection {
   return {
     runs,
-    messages: sent.map(({ id, text }) => ({ id, role: "user", text, createdAt: at(0) })),
+    messages: sent.map(({ id, text, runId, notification, delegatedCompletion }) => ({
+      id,
+      role: "user",
+      text,
+      runId,
+      notification,
+      delegatedCompletion,
+      createdAt: at(0),
+    })),
     turnItems: [
-      ...sent.map((one, index) => ({
-        type: "user_message",
-        id: `item-${one.id}`,
-        messageId: one.id,
-        runId: one.runId === undefined ? `run-${one.id}` : one.runId,
-        ordinal: one.ordinal ?? index * 100,
-        inputIntent: one.intent ?? "turn_start",
-        status: one.status ?? "completed",
-        startedAt: one.startedAt == null ? null : at(one.startedAt),
-        completedAt: one.completedAt == null ? null : at(one.completedAt),
-        updatedAt: at(0),
-      })),
+      ...sent
+        .filter((one) => !one.withoutItem)
+        .map((one, index) => ({
+          type: "user_message",
+          id: `item-${one.id}`,
+          messageId: one.id,
+          runId: one.runId === undefined ? `run-${one.id}` : one.runId,
+          ordinal: one.ordinal ?? index * 100,
+          inputIntent: one.intent ?? "turn_start",
+          status: one.status ?? "completed",
+          startedAt: one.startedAt == null ? null : at(one.startedAt),
+          completedAt: one.completedAt == null ? null : at(one.completedAt),
+          updatedAt: at(one.updatedAt ?? 0),
+        })),
       ...compactions.map((one, index) => ({
         type: "compaction",
         id: `compaction-${index}`,
@@ -94,6 +113,240 @@ const next = (text: string, history: Projection, brief: string) =>
     false,
     sddCompactedSinceBrief(history),
   );
+
+describe("reuse of delivered SDD in a queued follow-up", () => {
+  const brief = "Brief A";
+  const setup: Sent = { id: "setup", text: full("Start", brief), completedAt: 10 };
+  const first: Run = {
+    id: "run-setup",
+    status: "completed",
+    userMessageId: "setup",
+    ordinal: 1,
+    providerThreadId: "conversation",
+    providerInstanceId: "codex",
+  };
+  const active: Run = {
+    id: "run-next",
+    status: "running",
+    userMessageId: "next",
+    ordinal: 2,
+    providerThreadId: "conversation",
+    providerInstanceId: "codex",
+  };
+  const bare: Sent = { id: "next", text: "Continue", completedAt: 20 };
+  const waiting: Run = {
+    id: "run-waiting",
+    userMessageId: "waiting",
+    status: "queued",
+    ordinal: 3,
+    providerInstanceId: "codex",
+  };
+  const send = (
+    history: Projection,
+    reuse: NonNullable<Parameters<typeof sddSendHistory>[2]> = {
+      providerInstanceId:
+        active.providerInstanceId as Projection["runs"][number]["providerInstanceId"],
+    },
+  ) => {
+    const read = sddSendHistory(history, true, reuse);
+    return withSigmaContext(
+      "Follow-up",
+      read.messages,
+      brief,
+      undefined,
+      true,
+      1,
+      false,
+      sddCompactedSinceBrief(history),
+      read.selfContained,
+    );
+  };
+
+  it("reuses a newer setup when a retained older opening prompt has no turn item", () => {
+    const old: Sent = {
+      ...setup,
+      runId: first.id,
+      text: full("Old prompt", "Brief B"),
+      withoutItem: true,
+    };
+    const newer = { ...bare, text: full("Next prompt", brief) };
+    const settled = { ...first, startedAt: at(0), completedAt: at(15) };
+    expect(send(projection([old, newer], [], [settled, active]))).toBe("Follow-up");
+    for (const ambiguous of [
+      { ...settled, completedAt: null },
+      { ...settled, completedAt: at(20) },
+      { ...settled, userMessageId: "another-prompt" },
+    ]) {
+      expect(send(projection([old, newer], [], [ambiguous, active]))).toBe(full("Follow-up", brief));
+    }
+  });
+
+  it.each(["cancelled", "failed", "interrupted"] as const)(
+    "guards reuse after a conflicting %s steer until a newer setup is confirmed",
+    (status) => {
+      const started = { ...first, startedAt: at(0), completedAt: at(30) };
+      for (const intent of ["steer", "promoted_queued_to_steer"] as const) {
+        const stopped: Sent = {
+          id: "stop",
+          runId: first.id,
+          text: full("Maybe read", "Brief B"),
+          intent,
+          status,
+          updatedAt: 30,
+        };
+        expect(send(projection([setup, stopped, bare], [], [started, active]))).toBe(
+          full("Follow-up", brief),
+        );
+        expect(send(projection([setup, stopped, bare], [], [first, active]))).toBe("Follow-up");
+        const newer = { ...bare, text: full("Reconfirmed", brief), completedAt: 40 };
+        expect(send(projection([setup, stopped, newer], [], [started, active]))).toBe("Follow-up");
+      }
+    },
+  );
+
+  it("reuses delivery from an earlier run in the same provider conversation", () => {
+    expect(send(projection([setup, bare], [], [first, active]))).toBe("Follow-up");
+    for (const run of [
+      { ...active, freshContext: true as const },
+      { ...active, providerThreadId: "other-conversation" },
+    ]) {
+      expect(send(projection([setup, bare], [], [first, run]))).toBe(full("Follow-up", brief));
+    }
+    expect(send(projection([setup, bare], [], [{ ...first, status: "rolled_back" }, active]))).toBe(
+      full("Follow-up", brief),
+    );
+    expect(
+      send(projection([setup, bare], [{ status: "running", updatedAt: 25 }], [first, active])),
+    ).toBe(full("Follow-up", brief));
+  });
+
+  it("ignores notifications and queued delegated completion messages without user items", () => {
+    const notification: Sent = {
+      id: "notice",
+      text: full("Reported output", "Unrelated"),
+      notification: true,
+      withoutItem: true,
+    };
+    const completion: Sent = {
+      id: "waiting",
+      text: "Delegated work completed",
+      delegatedCompletion: true,
+      withoutItem: true,
+    };
+    const history = projection(
+      [setup, bare, notification, completion],
+      [],
+      [first, active, waiting],
+    );
+    const notificationItem = {
+      type: "notification",
+      id: "notification-item",
+      status: "completed",
+      runId: active.id,
+      ordinal: 400,
+      completedAt: at(23),
+    } as Projection["turnItems"][number];
+    expect(send({ ...history, turnItems: [...history.turnItems, notificationItem] })).toBe(
+      "Follow-up",
+    );
+    for (const text of ["Continue", full("Repeated", brief)]) {
+      const itemless = { id: "itemless", text, withoutItem: true } as const;
+      expect(send(projection([setup, bare, itemless], [], [first, active]))).toBe("Follow-up");
+    }
+    for (const text of ["/compact", full("Changed", "Brief B")]) {
+      const itemless = { id: "itemless", text, withoutItem: true } as const;
+      expect(send(projection([setup, bare, itemless], [], [first, active]))).toBe(
+        full("Follow-up", brief),
+      );
+    }
+    expect(send(projection([setup, bare], [], [first, active, waiting]))).toBe(
+      full("Follow-up", brief),
+    );
+    expect(send(projection([setup], [], [first, active]))).toBe(full("Follow-up", brief));
+  });
+
+  it("only reuses the active provider and rechecks its conversation after completion", () => {
+    const running = projection([setup, bare], [], [first, active]);
+    const previousRun = running.runs[1]!;
+    const reuse = { providerInstanceId: previousRun.providerInstanceId, previousRun };
+    expect(
+      send(running, { providerInstanceId: "claudeAgent" as typeof reuse.providerInstanceId }),
+    ).toBe(full("Follow-up", brief));
+    const completed = { ...active, status: "completed" };
+    expect(send(projection([setup, bare], [], [first, completed]), reuse)).toBe("Follow-up");
+    for (const run of [
+      { ...completed, providerThreadId: "new-conversation" },
+      { ...active, status: "waiting" },
+      { ...active, status: "interrupted" },
+    ]) {
+      expect(send(projection([setup, bare], [], [first, run]), reuse)).toBe(
+        full("Follow-up", brief),
+      );
+    }
+    expect(send(projection([setup, bare], [{ completedAt: 25 }], [first, completed]), reuse)).toBe(
+      full("Follow-up", brief),
+    );
+  });
+
+  it("guards conflicting input from intervening runs that started and were not rolled back", () => {
+    const laterRun = { ...active, ordinal: 3 };
+    const intervening = {
+      ...active,
+      id: "run-intervening",
+      userMessageId: "intervening",
+    };
+    for (const text of ["/compact", full("Replace", "Brief B")]) {
+      const input: Sent = { id: "intervening", text, status: "failed" };
+      for (const [status, startedAt, expected] of [
+        ["interrupted", at(15), full("Follow-up", brief)],
+        ["failed", at(15), full("Follow-up", brief)],
+        ["rolled_back", at(15), "Follow-up"],
+        ["failed", null, "Follow-up"],
+      ] as const) {
+        expect(
+          send(
+            projection(
+              [setup, input, bare],
+              [],
+              [first, { ...intervening, status, startedAt }, laterRun],
+            ),
+          ),
+        ).toBe(expected);
+      }
+    }
+  });
+
+  it("allows known bare waiting inputs and guards commands, setups, and queued provider changes", () => {
+    for (const [intent, runId] of [
+      ["queued_turn", waiting.id],
+      ["promoted_queued_to_steer", active.id],
+    ] as const) {
+      const runs = intent === "queued_turn" ? [first, active, waiting] : [first, active];
+      const pending: Sent = {
+        id: "waiting",
+        text: "/src/file.ts",
+        status: "pending",
+        intent,
+        runId,
+      };
+      expect(send(projection([setup, bare, pending], [], runs))).toBe("Follow-up");
+      for (const text of ["/compact", "/model other", full("Replace", "Brief B")]) {
+        expect(send(projection([setup, bare, { ...pending, text }], [], runs))).toBe(
+          full("Follow-up", brief),
+        );
+      }
+    }
+    const pending: Sent = { id: "waiting", text: "Bare", status: "pending" };
+    for (const run of [
+      { ...waiting, freshContext: true as const },
+      { ...waiting, providerInstanceId: "claudeAgent" },
+    ]) {
+      expect(send(projection([setup, bare, pending], [], [first, active, run]))).toBe(
+        full("Follow-up", brief),
+      );
+    }
+  });
+});
 
 describe("SDD delivered history", () => {
   it("sends a changed setup in full after a queued message that was cancelled before it ran", () => {
